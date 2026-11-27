@@ -18,6 +18,8 @@ function normalizeRow(id, cfg) {
     exists: Boolean(cfg.exists),
     wellFormed: (startPips === 0 && seconds === 0) || (startPips > 0 && seconds > 0),
     moduleSetId: Number(cfg.moduleSetId),
+    // Wei (base units): 1e9 tokens × 1e18 = 1e27 on every row today (facts §3.3, docs 1590).
+    baseSupply: BigInt(cfg.baseSupply ?? 0),
   };
 }
 

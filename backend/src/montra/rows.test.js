@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { loadMenu, findRow, getModuleSet } = require('./rows');
+const { loadMenu, findRow, getModuleSet, normalizeRow } = require('./rows');
 const { FACTORY, HYPE } = require('./abi');
 const { fakeRpc } = require('../../test/helpers/fakeRpc');
 const { ethCallHandler } = require('../../test/helpers/ethCall');
@@ -45,6 +45,19 @@ test('loads every row and normalizes tier and window', async () => {
   assert.equal(menu.length, 4);
   assert.deepEqual(pick(menu[0]), { id: 0, quote: HYPE, tierPct: 1, window: null, enabled: true });
   assert.deepEqual(pick(menu[2]), { id: 2, quote: HYPE, tierPct: 1, window: { startPips: 990000, seconds: 5 }, enabled: true });
+});
+
+test('normalizeRow exposes baseSupply as a bigint in wei (facts §3.3: 1e9 tokens = 1e27)', async () => {
+  const r = normalizeRow(7, { ...RAW[0], baseSupply: 1000000000000000000000000000n });
+  assert.equal(typeof r.baseSupply, 'bigint');
+  assert.equal(r.baseSupply, 10n ** 27n);
+  // and through the real decode path: getConfig's 3rd field
+  RAW.push({ ...RAW[0], baseSupply: 10n ** 27n });
+  try {
+    const menu = await loadMenu(menuRpc(), FACTORY_ADDR);
+    assert.equal(menu[4].baseSupply, 10n ** 27n);
+    assert.equal(menu[0].baseSupply, 0n);
+  } finally { RAW.pop(); }
 });
 
 test('findRow matches quote, tier and window, enabled rows only', async () => {
