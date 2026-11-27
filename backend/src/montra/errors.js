@@ -21,10 +21,26 @@ const MESSAGES = {
   ERC20InsufficientBalance: 'The wallet does not hold enough of that token.',
 };
 
-function toBigIntish(v) {
-  if (v === undefined || v === null || v === '') return undefined;
-  return BigInt(v);
+// Parses a field the RPC sends as a number, decimal string or 0x-hex string.
+// Anything else (floats, exponents, negatives, words, objects) is undefined.
+function parseUint(v) {
+  if (typeof v === 'bigint') return v >= 0n ? v : undefined;
+  if (typeof v === 'number') return Number.isSafeInteger(v) && v >= 0 ? BigInt(v) : undefined;
+  if (typeof v === 'string' && /^(0x[0-9a-fA-F]+|[0-9]+)$/.test(v)) return BigInt(v);
+  return undefined;
 }
+
+// A nonce the sender can sign with: a safe non-negative integer, else undefined.
+function usableNonce(v) {
+  const n = parseUint(v);
+  return n !== undefined && n <= BigInt(Number.MAX_SAFE_INTEGER) ? Number(n) : undefined;
+}
+
+const NO_NONCE = (code) => ({
+  action: 'permanent',
+  code,
+  message: `Montra refused the nonce (${code}) without a usable next nonce; check the account before retrying.`,
+});
 
 function hexFrom(data) {
   if (typeof data === 'string' && /^0x[0-9a-fA-F]{8,}$/.test(data)) return data;
@@ -47,6 +63,14 @@ function decodeRevert(data) {
 }
 
 function explainRefusal(err) {
+  try {
+    return explainRefusalUnsafe(err);
+  } catch {
+    return { action: 'unknown', message: 'Unknown RPC error' };
+  }
+}
+
+function explainRefusalUnsafe(err) {
   const data = err && err.data;
   const d = data && typeof data === 'object' ? data : {};
   const code = d.montra;
@@ -54,16 +78,27 @@ function explainRefusal(err) {
   if (WAIT.has(code)) return { action: 'wait', code, retryAfterSec: Number(d.retryAfter) || 5, message: `Montra RPC is holding sends (${code}).` };
   switch (code) {
     case 'nonce-low':
-    case 'nonce-high':
-      return { action: 'use-next', code, next: Number(toBigIntish(d.next)), message: `Nonce out of line (${code}).` };
+    case 'nonce-high': {
+      const next = usableNonce(d.next);
+      if (next === undefined) return NO_NONCE(code);
+      return { action: 'use-next', code, next, message: `Nonce out of line (${code}).` };
+    }
     case 'nonce-pending':
       return { action: 'never-resend', code, message: 'A transaction at this nonce is already pending; it must not be resent.' };
-    case 'nonce-blocked':
-      return { action: 'resign-next', code, next: Number(toBigIntish(d.next)), message: 'An earlier send was dropped; re-signing at the next nonce.' };
+    case 'nonce-blocked': {
+      const next = usableNonce(d.next);
+      if (next === undefined) return NO_NONCE(code);
+      return { action: 'resign-next', code, next, message: 'An earlier send was dropped; re-signing at the next nonce.' };
+    }
     case 'not-posted':
       return { action: 'reconcile', code, message: 'Montra could not confirm posting; checking whether it landed before resending.' };
-    case 'fee-low':
-      return { action: 'raise-fee', code, need: toBigIntish(d.need), message: 'Fee cap too low; raising it.' };
+    case 'fee-low': {
+      const need = parseUint(d.need);
+      if (need === undefined || need === 0n) {
+        return { action: 'permanent', code, message: `Montra refused the fee (${code}) without a usable fee amount; check the fee settings before retrying.` };
+      }
+      return { action: 'raise-fee', code, need, message: 'Fee cap too low; raising it.' };
+    }
     case 'funds':
       return { action: 'funds', code, message: 'The wallet cannot pay for this transaction; top it up.' };
     case 'barred':

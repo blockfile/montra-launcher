@@ -56,6 +56,39 @@ test('a send refusal whose data is revert bytes (facts 5.1, "carries no code") i
   assert.equal(r.revert.name, 'PoolNotInitialized');
 });
 
+test('a malformed nonce is never turned into a usable next nonce', () => {
+  for (const data of [
+    { montra: 'nonce-low', next: 'abc' },
+    { montra: 'nonce-high', next: 1.5 },
+    { montra: 'nonce-low' },
+    { montra: 'nonce-blocked', next: '-1' },
+  ]) {
+    const r = explainRefusal(refusal(data));
+    assert.equal(r.action, 'permanent', JSON.stringify(data));
+    assert.match(r.message, /without a usable next nonce/);
+    assert.equal(r.next, undefined);
+  }
+});
+
+test('a malformed fee need is never turned into a fee', () => {
+  for (const data of [{ montra: 'fee-low', need: '1e9' }, { montra: 'fee-low' }, { montra: 'fee-low', need: 0 }]) {
+    const r = explainRefusal(refusal(data));
+    assert.equal(r.action, 'permanent', JSON.stringify(data));
+    assert.equal(r.need, undefined);
+  }
+});
+
+test('a decimal-string next nonce is accepted', () => {
+  assert.deepEqual(pick(explainRefusal(refusal({ montra: 'nonce-low', next: '12' }))), { action: 'use-next', next: 12 });
+});
+
+test('explainRefusal never throws, whatever it is given', () => {
+  assert.equal(explainRefusal(undefined).action, 'unknown');
+  assert.equal(explainRefusal(null).action, 'unknown');
+  assert.equal(explainRefusal(new Error('x')).action, 'unknown');
+  assert.equal(explainRefusal(new Error('x')).message, 'x');
+});
+
 function pick({ action, next }) { return { action, next }; }
 function defaultFor(input) {
   if (input.type.startsWith('uint') || input.type.startsWith('int')) return 1n;
