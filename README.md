@@ -76,9 +76,18 @@ An earlier job signed a transaction from that wallet, and the console cannot yet
 
 Work through these in order.
 
-1. **Resume that job, by its id.** Open **Recent jobs** (on both pages), find the id from the message and press **Resume**. Resume checks whether the transaction landed, and records it if it did. Otherwise it sends the same signed bytes again. It never signs a second transaction for the same step. Without the console, use `curl -X POST -H "x-api-key: $API_KEY" http://127.0.0.1:3100/api/<path>/<id>/resume`, where `<path>` is `transfer/fund`, `transfer/sweep`, `sell` or `launch`.
-2. **For a trade (a buy or a sell), wait for its deadline.** A buy carries a deadline 300 s after the block it was priced at, and a sell 20 s. The 409 for a trade gives the deadline as a block time. Once the chain is past it and there is still no receipt, the bytes can only revert. The next Resume or start checks this twice, 15 s apart, then marks the step `expired`. The trade job re-quotes it and signs a fresh trade.
-3. **"Checking an earlier send of job `<id>` … try again in 15 s."** The console has seen once that the transaction is dead: another transaction used its nonce, or a trade's deadline passed. Read nodes can lag, so it needs a second look at least 15 s later. Press the same button again after 15 s.
+1. **Resume that job, by its id.** Open **Recent jobs** (on both pages), find the id from the message and press **Resume**. Resume checks whether the transaction landed, and records it if it did. Otherwise it sends the same signed bytes again. It never signs a second transaction for a step that may still land; the one exception is a trade that provably cannot land any more (step 2). A step marked `dropped` is skipped. Without the console, use `curl -X POST -H "x-api-key: $API_KEY" http://127.0.0.1:3100/api/<path>/<id>/resume`, where `<path>` is `transfer/fund`, `transfer/sweep`, `sell` or `launch`.
+2. **For a trade (a buy or a sell), wait for its deadline.** A buy carries a deadline 300 s after the block it was priced at, and a sell 20 s. The 409 for a trade gives the deadline as a block time. A trade counts as dead only when all of these hold, on two checks at least 15 s apart:
+   - the latest block is past its deadline;
+   - the wallet's nonce count at that same block shows the trade's nonce still unused;
+   - there is no receipt and no transaction by hash.
+
+   The bytes can then only revert. What happens next depends on which button you press:
+   - **Resume on the trade's own job** marks the step `expired`, re-quotes it and signs one fresh trade.
+   - **Starting a new job from the wallet**, such as a replacement sell, marks the old step `dropped` on the second start. `dropped` is final for the old job. Its Resume skips that step and never trades it again, so the new job's trade is the only one.
+
+   If the wallet's nonce was already used by that block but no receipt is visible yet, the trade may have landed and a read node is lagging. It is never re-quoted. Resume it again later: it records the trade once its receipt shows.
+3. **"Checking an earlier send of job `<id>` … try again in 15 s."** The console has seen once that the transaction is dead: another transaction used its nonce, or a trade's deadline passed with its nonce still unused. Read nodes can lag, so it needs a second look at least 15 s later. Press the same button again after 15 s. The second check marks the old step `dropped`.
 4. **Last resort, for a transfer or an approval stuck for good.** Use this when Resume keeps failing and the wallet's nonce never moves. Never do it for a trade; wait for the trade's deadline instead.
    1. Export the wallet's key (Transfer page, **Export dev wallet** or **Export selected**).
    2. In a wallet app on Elysium through the Montra RPC (`https://rpc.montramarkets.xyz`, chain 99901), send **0 HYPE to the wallet's own address** at the stuck nonce. The stuck nonce is the step's `nonce` in the job record (`GET /api/jobs`), and is normally the wallet's next nonce. If Montra answers `nonce-pending`, the old bytes are still on their way: stop and wait for them.

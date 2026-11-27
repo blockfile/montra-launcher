@@ -195,7 +195,11 @@ export default function RecentJobsPanel({ dryRun, report }) {
             <Fact label="Created">{whenOf(confirm.createdAt)}</Fact>
           </div>
         )}
-        <p>Resume checks what landed and resends the same signed transactions; a step that may be on its way is never signed twice.</p>
+        <p>
+          Resume first checks what landed. A transaction that may still be on its way is resent as the same signed bytes, never signed twice. A buy or
+          sell past its deadline, with no receipt and its nonce still unused, can only revert: it is re-quoted and signed fresh. Steps marked dropped
+          are skipped and never sent again.
+        </p>
         {!dryRun && <p>Whatever this job still has to send is real.</p>}
       </Modal>
     </Section>
