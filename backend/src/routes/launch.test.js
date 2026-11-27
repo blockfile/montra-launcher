@@ -136,3 +136,324 @@ test('a preflight made in live mode stores dryRun false', async () => {
     assert.equal(ctx.jobs.get('default', planId).data.dryRun, false);
   });
 });
+
+// ---------------------------------------------------------------- LAUNCH + BUY routes
+
+const { createRunner } = require('../jobs/runner');
+const { historyFor } = require('../store/history');
+const { overlayRpc } = require('../../test/helpers/fakeRpc');
+const pending = require('../jobs/pending');
+
+// A seam for the race test: the routes capture assertNoPendingSends when createApp first
+// requires them (inside the first test), so wrapping the export here reaches them.
+const realAssertNoPendingSends = pending.assertNoPendingSends;
+let pendingGate = null;
+pending.assertNoPendingSends = async (...a) => { await realAssertNoPendingSends(...a); if (pendingGate) await pendingGate(); };
+
+const DEV = ks.devWallet().address;
+const until = async (fn) => { for (let i = 0; i < 200; i += 1) { if (await fn()) return; await new Promise((r) => setTimeout(r, 10)); } throw new Error('timed out'); };
+const post = (base, p, b, headers = JSON_H) => fetch(`${base}${p}`, { method: 'POST', headers, body: JSON.stringify(b) });
+
+// The preflight fake plus a runner, a recording dry-run sender, and the pending-send reads.
+function makeLaunchCtx(over, { receipt = null, known = null } = {}) {
+  const ctx = makeCtx(over);
+  ctx.runner = createRunner({ store: ctx.jobs, now: ctx.now });
+  ctx.sleep = async () => {};
+  ctx.read = overlayRpc(ctx.read, {
+    eth_getTransactionReceipt: () => receipt,
+    eth_getTransactionByHash: () => known,
+  });
+  ctx.sends = [];
+  ctx.sender = {
+    send: async (o) => {
+      ctx.sends.push({ from: o.wallet.address, kind: o.kind });
+      await o.persist({ status: 'signed', hash: '0x01', nonce: 0, dryRun: true });
+      return { dryRun: true, hash: '0x01', nonce: 0 };
+    },
+    resend: async () => { throw new Error('nothing is resent in these tests'); },
+  };
+  return ctx;
+}
+async function planned(ctx, base) {
+  const r = await preflightPost(base, body());
+  assert.equal(r.status, 200, await r.clone().text());
+  return (await r.json()).planId;
+}
+const launchPost = (base, b, headers) => post(base, '/api/launch', b, headers);
+
+test('POST /launch without the API key is 401 and starts nothing', async () => {
+  const ctx = makeLaunchCtx();
+  await withServer(ctx, async (base) => {
+    const planId = await planned(ctx, base);
+    const r = await launchPost(base, { planId, confirm: true }, { 'content-type': 'application/json' });
+    assert.equal(r.status, 401);
+    assert.equal(ctx.jobs.get('default', planId).status, 'planned');
+    assert.deepEqual(ctx.sends, []);
+  });
+});
+
+test('POST /launch without confirm === true is 400, and the plan stays planned', async () => {
+  const ctx = makeLaunchCtx();
+  await withServer(ctx, async (base) => {
+    const planId = await planned(ctx, base);
+    for (const b of [{ planId }, { planId, confirm: 'true' }, { planId, confirm: 1 }, { planId, confirm: false }]) {
+      const r = await launchPost(base, b);
+      assert.equal(r.status, 400, JSON.stringify(b));
+      assert.match((await r.json()).error, /confirm/);
+    }
+    assert.equal(ctx.jobs.get('default', planId).status, 'planned');
+    assert.deepEqual(ctx.sends, []);
+  });
+});
+
+test('POST /launch with a plan older than 30 minutes is 409 "run Preflight again"', async () => {
+  const ctx = makeLaunchCtx();
+  await withServer(ctx, async (base) => {
+    const planId = await planned(ctx, base);
+    const t0 = ctx.now();
+    ctx.now = () => t0 + 30 * 60 * 1000 + 1;
+    const r = await launchPost(base, { planId, confirm: true });
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, /run Preflight again/);
+    assert.equal(ctx.jobs.get('default', planId).status, 'planned');
+    assert.deepEqual(ctx.sends, []);
+  });
+});
+
+test('POST /launch for an unknown, a malformed, or a non-launch id is 409 "run Preflight again"', async () => {
+  const ctx = makeLaunchCtx();
+  await withServer(ctx, async (base) => {
+    const fund = ctx.jobs.create('default', 'fund', { targets: [], dryRun: true });
+    for (const planId of ['missing', '../etc', fund.id, 42]) {
+      const r = await launchPost(base, { planId, confirm: true });
+      assert.equal(r.status, 409, String(planId));
+      assert.match((await r.json()).error, /run Preflight again/);
+    }
+    assert.deepEqual(ctx.sends, []);
+  });
+});
+
+test('POST /launch starts a planned job: 200 with status running, the dry run signs one launch, and a second POST is 409', async () => {
+  const ctx = makeLaunchCtx();
+  await withServer(ctx, async (base) => {
+    const planId = await planned(ctx, base);
+    const r = await launchPost(base, { planId, confirm: true });
+    const text = await r.text();
+    assert.equal(r.status, 200, text);
+    const { job } = JSON.parse(text);
+    assert.equal(job.id, planId);
+    assert.equal(job.status, 'running');
+    await until(() => ctx.jobs.get('default', planId).status !== 'running');
+    const done = ctx.jobs.get('default', planId);
+    assert.equal(done.status, 'done', done.error);
+    assert.equal(done.data.result.dryRun, true);
+    assert.deepEqual(ctx.sends, [{ from: DEV, kind: 'launch' }]);
+    const again = await launchPost(base, { planId, confirm: true });
+    assert.equal(again.status, 409);
+    assert.equal(ctx.sends.length, 1);
+  });
+});
+
+test('POST /launch twice at once starts the job only once', async () => {
+  const ctx = makeLaunchCtx();
+  await withServer(ctx, async (base) => {
+    const planId = await planned(ctx, base);
+    const [a, b] = await Promise.all([launchPost(base, { planId, confirm: true }), launchPost(base, { planId, confirm: true })]);
+    assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+    await until(() => ctx.jobs.get('default', planId).status !== 'running');
+    assert.equal(ctx.sends.length, 1);
+  });
+});
+
+test('a plan started (and finished) by another request during the pending-send check is not started again', async () => {
+  const ctx = makeLaunchCtx();
+  const starts = [];
+  // A runner whose job finishes at once, so its account lock is already released.
+  ctx.runner = { start: ({ user, job }) => { starts.push(job.id); return ctx.jobs.update(user, job.id, (j) => { j.status = 'done'; }); } };
+  await withServer(ctx, async (base) => {
+    const planId = await planned(ctx, base);
+    let arrived = 0;
+    let release;
+    const both = new Promise((r) => { release = r; });
+    pendingGate = async () => { arrived += 1; if (arrived === 2) release(); await both; };
+    try {
+      const [a, b] = await Promise.all([launchPost(base, { planId, confirm: true }), launchPost(base, { planId, confirm: true })]);
+      assert.deepEqual([a.status, b.status].sort(), [200, 409]);
+      assert.equal(starts.length, 1);
+    } finally {
+      pendingGate = null;
+    }
+  });
+});
+
+test('POST /launch of a plan made in dry run, on a live server, is 409 and sends nothing', async () => {
+  const ctx = makeLaunchCtx();
+  await withServer(ctx, async (base) => {
+    const planId = await planned(ctx, base);
+    ctx.config = { ...ctx.config, dryRun: false };
+    const r = await launchPost(base, { planId, confirm: true });
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, /DRY_RUN/);
+    assert.equal(ctx.jobs.get('default', planId).status, 'planned');
+    assert.deepEqual(ctx.sends, []);
+  });
+});
+
+test('POST /launch is 409 while an earlier job has a send from the dev wallet that may still land', async () => {
+  const ctx = makeLaunchCtx({}, { known: { hash: '0xold' } });
+  await withServer(ctx, async (base) => {
+    const old = ctx.jobs.create('default', 'fund', { targets: [], dryRun: true });
+    ctx.jobs.update('default', old.id, (j) => { j.status = 'failed'; j.steps = { x: { status: 'sent', raw: '0xOLD', hash: '0xold', nonce: 2, kind: 'transfer', from: DEV } }; });
+    const planId = await planned(ctx, base);
+    const r = await launchPost(base, { planId, confirm: true });
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, /may still land/);
+    assert.equal(ctx.jobs.get('default', planId).status, 'planned');
+    assert.deepEqual(ctx.sends, []);
+  });
+});
+
+test('POST /launch is 409 while an earlier job has a send from a buy wallet that may still land', async () => {
+  const ctx = makeLaunchCtx({}, { known: { hash: '0xold' } });
+  await withServer(ctx, async (base) => {
+    const old = ctx.jobs.create('default', 'sweep', { walletIds: [], tokens: [], dryRun: true });
+    ctx.jobs.update('default', old.id, (j) => { j.status = 'failed'; j.steps = { x: { status: 'sent', raw: '0xOLD', hash: '0xold', nonce: 2, kind: 'transfer', from: B2.address } }; });
+    const planId = await planned(ctx, base);
+    assert.equal((await launchPost(base, { planId, confirm: true })).status, 409);
+    assert.deepEqual(ctx.sends, []);
+  });
+});
+
+test('POST /launch is 409 when the dev wallet is not the one the plan was made for', async () => {
+  const ctx = makeLaunchCtx();
+  await withServer(ctx, async (base) => {
+    const planId = await planned(ctx, base);
+    ctx.jobs.update('default', planId, (j) => { j.data.plan.dev.address = B1.address; });
+    const r = await launchPost(base, { planId, confirm: true });
+    assert.equal(r.status, 409);
+    assert.equal((await r.json()).error, 'The dev wallet changed since Preflight; run Preflight again.');
+    assert.deepEqual(ctx.sends, []);
+  });
+});
+
+test('GET /launch/:id returns the job without any raw; an unknown or non-launch id is 404', async () => {
+  const ctx = makeLaunchCtx();
+  await withServer(ctx, async (base) => {
+    const planId = await planned(ctx, base);
+    ctx.jobs.update('default', planId, (j) => { j.steps.launch = { status: 'sent', raw: '0xSECRETRAW', hash: '0xh', nonce: 1, kind: 'launch', from: DEV }; });
+    const r = await fetch(`${base}/api/launch/${planId}`);
+    const text = await r.text();
+    assert.equal(r.status, 200);
+    assert.equal(text.includes('0xSECRETRAW'), false);
+    assert.equal(JSON.parse(text).job.steps.launch.hash, '0xh');
+    const fund = ctx.jobs.create('default', 'fund', { targets: [] });
+    assert.equal((await fetch(`${base}/api/launch/missing`)).status, 404);
+    assert.equal((await fetch(`${base}/api/launch/${fund.id}`)).status, 404);
+    assert.equal((await fetch(`${base}/api/launch/bad.id`)).status, 404);
+  });
+});
+
+test('POST /launch/:id/resume refuses a done, planned or running job with 409', async () => {
+  const ctx = makeLaunchCtx();
+  await withServer(ctx, async (base) => {
+    const planId = await planned(ctx, base);
+    for (const status of ['done', 'planned', 'running']) {
+      ctx.jobs.update('default', planId, (j) => { j.status = status; });
+      const r = await post(base, `/api/launch/${planId}/resume`, {});
+      assert.equal(r.status, 409, status);
+    }
+    assert.deepEqual(ctx.sends, []);
+    assert.equal((await post(base, '/api/launch/missing/resume', {})).status, 404);
+  });
+});
+
+test('POST /launch/:id/resume needs the API key', async () => {
+  const ctx = makeLaunchCtx();
+  await withServer(ctx, async (base) => {
+    const planId = await planned(ctx, base);
+    ctx.jobs.update('default', planId, (j) => { j.status = 'failed'; });
+    assert.equal((await post(base, `/api/launch/${planId}/resume`, {}, { 'content-type': 'application/json' })).status, 401);
+    assert.deepEqual(ctx.sends, []);
+  });
+});
+
+for (const status of ['stopped', 'failed', 'needs-reconcile']) {
+  test(`POST /launch/:id/resume restarts a ${status} launch job`, async () => {
+    const ctx = makeLaunchCtx();
+    await withServer(ctx, async (base) => {
+      const planId = await planned(ctx, base);
+      ctx.jobs.update('default', planId, (j) => { j.status = status; });
+      const r = await post(base, `/api/launch/${planId}/resume`, {});
+      assert.equal(r.status, 200, await r.clone().text());
+      assert.equal((await r.json()).job.status, 'running');
+      await until(() => ctx.jobs.get('default', planId).status !== 'running');
+      assert.equal(ctx.jobs.get('default', planId).status, 'done');
+      assert.equal(ctx.sends.length, 1);
+    });
+  });
+}
+
+test('POST /launch/:id/resume refuses a job made in the other DRY_RUN mode', async () => {
+  const ctx = makeLaunchCtx();
+  await withServer(ctx, async (base) => {
+    const planId = await planned(ctx, base);
+    ctx.jobs.update('default', planId, (j) => { j.status = 'failed'; });
+    ctx.config = { ...ctx.config, dryRun: false };
+    const r = await post(base, `/api/launch/${planId}/resume`, {});
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, /DRY_RUN/);
+    assert.deepEqual(ctx.sends, []);
+  });
+});
+
+test('POST /launch/:id/resume of a launch that never posted anything, older than 30 minutes, is 409 "run Preflight again"', async () => {
+  const ctx = makeLaunchCtx();
+  await withServer(ctx, async (base) => {
+    const planId = await planned(ctx, base);
+    ctx.jobs.update('default', planId, (j) => { j.status = 'failed'; j.steps.launch = { status: 'refused', hash: '0xr', nonce: 1, kind: 'launch', from: DEV }; });
+    const t0 = ctx.now();
+    ctx.now = () => t0 + 31 * 60 * 1000;
+    const r = await post(base, `/api/launch/${planId}/resume`, {});
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, /run Preflight again/);
+    assert.deepEqual(ctx.sends, []);
+  });
+});
+
+test('POST /launch/:id/resume of an old launch whose transaction may be on the wire is allowed: it resends, never re-plans', async () => {
+  const ctx = makeLaunchCtx();
+  let resent = 0;
+  ctx.sender.resend = async (o) => {
+    resent += 1;
+    await o.persist({ status: 'sent', raw: o.raw, hash: o.hash, nonce: o.nonce });
+    throw Object.assign(new Error('still unconfirmed'), { name: 'SendError', action: 'unconfirmed', hash: o.hash, maybeSent: true });
+  };
+  await withServer(ctx, async (base) => {
+    const planId = await planned(ctx, base);
+    ctx.jobs.update('default', planId, (j) => { j.status = 'failed'; j.data.dryRun = false; j.steps.launch = { status: 'sent', raw: '0xRAW', hash: '0xh', nonce: 1, kind: 'launch', from: DEV }; });
+    ctx.config = { ...ctx.config, dryRun: false };
+    const t0 = ctx.now();
+    ctx.now = () => t0 + 2 * 60 * 60 * 1000;
+    const r = await post(base, `/api/launch/${planId}/resume`, {});
+    assert.equal(r.status, 200, await r.clone().text());
+    await until(() => ctx.jobs.get('default', planId).status !== 'running');
+    const job = ctx.jobs.get('default', planId);
+    assert.equal(job.status, 'failed');
+    assert.match(job.error, /may still land/);
+    assert.equal(resent, 1);
+    assert.deepEqual(ctx.sends, []);
+  });
+});
+
+test("GET /launches returns this user's launch history", async () => {
+  const ctx = makeLaunchCtx();
+  historyFor('default').record({ plan: { params: { name: 'Hist', symbol: 'H' } }, result: { token: '0x00000000000000000000000000000000000000aa', launch: { hash: '0xh' }, buys: [] } });
+  await withServer(ctx, async (base) => {
+    const r = await fetch(`${base}/api/launches`);
+    assert.equal(r.status, 200);
+    const { launches } = await r.json();
+    assert.ok(Array.isArray(launches));
+    assert.equal(launches[0].token, '0x00000000000000000000000000000000000000aa');
+    assert.equal(launches[0].params.name, 'Hist');
+  });
+});
