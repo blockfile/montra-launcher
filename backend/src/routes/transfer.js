@@ -7,6 +7,7 @@ const { parseUnits } = require('../../../shared/units');
 const { HYPE, ERC20 } = require('../montra/abi');
 const { callView } = require('../montra/call');
 const { runFund } = require('../jobs/fund');
+const { runSweep } = require('../jobs/sweep');
 const { assertNoPendingSends } = require('../jobs/pending');
 const { publicJob, assertSameMode } = require('./jobView');
 
@@ -67,6 +68,51 @@ module.exports = function transferRoutes(ctx) {
       assertSameMode(ctx, job);
       const ks = keystoreFor(req.user.id);
       const started = start(req, job, [ks.devWallet().address, ...job.data.targets.map((t) => t.address)], (h) => runFund(ctx, h, { keystore: ks }));
+      res.json({ job: publicJob(started) });
+    } catch (e) { next(e); }
+  });
+
+  r.post('/transfer/sweep', requireApiKey, async (req, res, next) => {
+    try {
+      const ks = keystoreFor(req.user.id);
+      const { walletIds, token, quote } = req.body || {};
+      if (!Array.isArray(walletIds) || !walletIds.length) throw badRequest('no wallets');
+      // Bundle wallets only: the dev wallet is the destination and is never swept.
+      const bundle = new Map(ks.bundleWallets().map((w) => [w.id, w]));
+      const seen = new Set();
+      const wallets = walletIds.map((id) => {
+        const w = bundle.get(id);
+        if (!w) throw badRequest(`${id} is not one of your bundle wallets`);
+        if (seen.has(w.id)) throw badRequest(`${w.label || w.address} is listed twice`);
+        seen.add(w.id);
+        return w;
+      });
+      const tokens = [];
+      for (const [name, v] of [['token', token], ['quote', quote]]) {
+        if (v === undefined || v === null || v === '') continue;
+        let a;
+        try { a = getAddress(v); } catch { throw badRequest(`${name} is not an address`); }
+        if (a !== HYPE && !tokens.includes(a)) tokens.push(a);
+      }
+      const accounts = wallets.map((w) => w.address);
+      await assertNoPendingSends(ctx, req.user.id, accounts);
+      const job = ctx.jobs.create(req.user.id, 'sweep', { walletIds: wallets.map((w) => w.id), tokens, dryRun: Boolean(ctx.config.dryRun) });
+      assertSameMode(ctx, job);
+      const started = start(req, job, accounts, (h) => runSweep(ctx, h, { keystore: ks }));
+      res.json({ job: publicJob(started) });
+    } catch (err) { next(err); }
+  });
+
+  r.get('/transfer/sweep/:id', (req, res, next) => { try { res.json({ job: publicJob(jobFor(req, 'sweep')) }); } catch (e) { next(e); } });
+  r.post('/transfer/sweep/:id/stop', requireApiKey, (req, res, next) => { try { jobFor(req, 'sweep'); ctx.runner.stop(req.user.id, req.params.id); res.json({ ok: true }); } catch (e) { next(e); } });
+  r.post('/transfer/sweep/:id/resume', requireApiKey, (req, res, next) => {
+    try {
+      const job = jobFor(req, 'sweep');
+      assertSameMode(ctx, job);
+      const ks = keystoreFor(req.user.id);
+      const byId = new Map(ks.bundleWallets().map((w) => [w.id, w.address]));
+      const accounts = job.data.walletIds.map((id) => byId.get(id)).filter(Boolean);
+      const started = start(req, job, accounts, (h) => runSweep(ctx, h, { keystore: ks }));
       res.json({ job: publicJob(started) });
     } catch (e) { next(e); }
   });

@@ -42,7 +42,7 @@ function makeCtx({ dryRun = true, clock = () => 1_000_000_000_000, receipt = nul
     jobs,
     runner: createRunner({ store: jobs, now: clock }),
     montra: { addresses: async () => ({ router: '0x00000000000000000000000000000000000000d1' }) },
-    read: fakeRpc({ eth_getBalance: () => '0x0', eth_getTransactionReceipt: () => receipt, eth_getTransactionByHash: () => null, eth_getTransactionCount: () => `0x${count.toString(16)}` }),
+    read: fakeRpc({ eth_getBalance: () => '0x0', eth_getBlockByNumber: () => ({ baseFeePerGas: '0x5' }), eth_getTransactionReceipt: () => receipt, eth_getTransactionByHash: () => null, eth_getTransactionCount: () => `0x${count.toString(16)}` }),
     sender: {
       send: async (o) => {
         sends.push({ from: o.wallet.address, to: o.tx.to });
@@ -208,5 +208,70 @@ test('a pending step from an unrelated wallet does not block a new fund', async 
   earlier(ctx, { from: B2.address });
   await withServer(ctx, async (base) => {
     assert.equal((await fund1(base)).status, 200);
+  });
+});
+
+const TOKEN = '0x00000000000000000000000000000000000000a1';
+const sweep = (base, body) => post(base, '/api/transfer/sweep', body);
+
+test('POST /transfer/sweep needs the API key', async () => {
+  await withServer(makeCtx(), async (base) => {
+    assert.equal((await post(base, '/api/transfer/sweep', { walletIds: [B1.id] }, { 'content-type': 'application/json' })).status, 401);
+  });
+});
+
+test('sweep: an unknown wallet, the dev wallet, a duplicate, and no wallets are each a 400', async () => {
+  await withServer(makeCtx(), async (base) => {
+    const dev = ks.devWallet();
+    for (const body of [{ walletIds: ['nope'] }, { walletIds: [dev.id] }, { walletIds: [B1.id, B1.id] }, { walletIds: [] }, { walletIds: [B1.id], token: 'junk' }]) {
+      assert.equal((await sweep(base, body)).status, 400, JSON.stringify(body));
+    }
+  });
+});
+
+test('sweep starts a job with tokens = [token, quote] minus HYPE, and GET never exposes raw', async () => {
+  const ctx = makeCtx();
+  await withServer(ctx, async (base) => {
+    const r = await sweep(base, { walletIds: [B1.id, B2.id], token: TOKEN, quote: '0x0000000000000000000000000000000000000000' });
+    assert.equal(r.status, 200);
+    const { job } = await r.json();
+    assert.equal(job.status, 'running');
+    assert.deepEqual(job.data.tokens, [TOKEN].map((a) => require('ethers').getAddress(a)));
+    assert.deepEqual(job.data.walletIds, [B1.id, B2.id]);
+    await until(() => ctx.jobs.get('default', job.id).status !== 'running');
+    const text = await (await fetch(`${base}/api/transfer/sweep/${job.id}`)).text();
+    assert.equal(text.includes('"raw"'), false);
+  });
+});
+
+test('a new sweep is refused (409) while an earlier transfer from the wallet may still land', async () => {
+  const ctx = makeCtx({ count: 5 });
+  earlier(ctx, { from: B1.address });
+  await withServer(ctx, async (base) => {
+    const r = await sweep(base, { walletIds: [B1.id] });
+    assert.equal(r.status, 409);
+    assert.equal(ctx.sends.length, 0);
+    assert.equal(ctx.jobs.list('default', { type: 'sweep' }).length, 0);
+  });
+});
+
+test('sweep stop is 200, and the wrong type or an unknown job is 404', async () => {
+  const ctx = makeCtx();
+  await withServer(ctx, async (base) => {
+    const job = ctx.jobs.create('default', 'sweep', { walletIds: [], tokens: [] });
+    const fund = ctx.jobs.create('default', 'fund', { targets: [] });
+    assert.equal((await post(base, `/api/transfer/sweep/${job.id}/stop`, {})).status, 200);
+    assert.equal((await post(base, `/api/transfer/sweep/${fund.id}/stop`, {})).status, 404);
+    assert.equal((await post(base, '/api/transfer/sweep/missing/stop', {})).status, 404);
+  });
+});
+
+test('sweep resume refuses a job created in the other DRY_RUN mode with 409', async () => {
+  const ctx = makeCtx({ dryRun: false });
+  await withServer(ctx, async (base) => {
+    const job = ctx.jobs.create('default', 'sweep', { walletIds: [B1.id], tokens: [], dryRun: true });
+    const r = await post(base, `/api/transfer/sweep/${job.id}/resume`, {});
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, /DRY_RUN/);
   });
 });
