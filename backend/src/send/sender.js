@@ -89,10 +89,18 @@ function createSender({ rpc, feeRpc = rpc, scheduler, receipts, nonces, chainId 
     // Any receipt for a tried hash, success or revert, is ours. Receipts first,
     // then the caller's reconcile.
     async function landed() {
+      // A read or reconcile that throws (link down, timeout, 5xx) is "not found
+      // yet", never a verdict: the bounded wait that follows decides.
       for (const [h, t] of tried) {
-        if (await rpc.call('eth_getTransactionReceipt', [h])) return { hash: h, raw: t.raw, nonce: t.nonce };
+        let rc = null;
+        try { rc = await rpc.call('eth_getTransactionReceipt', [h]); } catch { rc = null; }
+        if (rc) return { hash: h, raw: t.raw, nonce: t.nonce };
       }
-      if (reconcile && (await reconcile()) === 'landed') return { hash, raw, nonce };
+      if (reconcile) {
+        let state = null;
+        try { state = await reconcile(); } catch { state = null; }
+        if (state === 'landed') return { hash, raw, nonce };
+      }
       return null;
     }
 
@@ -103,7 +111,11 @@ function createSender({ rpc, feeRpc = rpc, scheduler, receipts, nonces, chainId 
     }
 
     async function settled() {
-      return (await landed()) || (await confirmWait());
+      try {
+        return (await landed()) || (await confirmWait());
+      } catch (err) {
+        throw unconfirmed(address, { hash, nonce }, `Could not confirm ${hash}: ${err && err.message}. It may still land; resume through resend.`);
+      }
     }
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {

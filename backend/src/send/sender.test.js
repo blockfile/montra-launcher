@@ -260,6 +260,38 @@ test('a receipt timeout inside finish is an unconfirmed SendError carrying the h
   assert.equal(s.sent.length, 1);
 });
 
+test('R2-1: receipt reads that throw after a maybe-sent attempt count as not found; the bounded wait finishes it', async () => {
+  const s = setup({
+    lookup: () => { throw new Error('fetch failed'); },
+    receipts: waitAfter(0),
+    sendHandler: () => { throw new Error('timeout'); },
+  });
+  const out = await s.sender.send({ wallet: s.wallet, tx: { to: TO, gasLimit: 21000n } });
+  assert.equal(s.sent.length, 1);
+  assert.equal(out.hash, keccak256(s.sent[0]));
+  assert.ok(out.receipt);
+});
+
+test('R2-2: failing reads and no receipt in the wait is unconfirmed with hash and nonce, tracker advanced', async () => {
+  const s = setup({
+    lookup: () => { throw new Error('fetch failed'); },
+    receipts: waitAfter(Infinity),
+    sendHandler: () => { throw new Error('timeout'); },
+  });
+  await assert.rejects(s.sender.send({ wallet: s.wallet, tx: { to: TO, gasLimit: 21000n } }), (e) => e instanceof SendError && e.action === 'unconfirmed' && e.hash === keccak256(s.sent[0]) && e.nonce === 0);
+  assert.equal(new Set(s.sent).size, 1);
+  assert.equal(await s.nonces.next(s.wallet.address), 1);
+});
+
+test('R2-3: a throwing reconcile after a maybe-sent attempt is unconfirmed, not a plain Error', async () => {
+  const s = setup({ lookup: () => null, receipts: waitAfter(Infinity), sendHandler: () => { throw new Error('timeout'); } });
+  await assert.rejects(
+    s.sender.send({ wallet: s.wallet, tx: { to: TO, gasLimit: 21000n }, reconcile: async () => { throw new Error('db down'); } }),
+    (e) => e instanceof SendError && e.action === 'unconfirmed' && e.hash === keccak256(s.sent[0]) && e.nonce === 0,
+  );
+  assert.equal(await s.nonces.next(s.wallet.address), 1);
+});
+
 test('persist sequence after a re-sign is signed, signed, sent, mined', async () => {
   const s = setup({ sendHandler: (raw, n) => { if (n === 1) throw refuse({ montra: 'fee-low', need: '0x77359400' }); return keccak256(raw); } });
   const records = [];
