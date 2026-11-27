@@ -1,0 +1,282 @@
+import { useCallback, useEffect, useState } from 'react';
+import { LazyMotion, MotionConfig, domMax } from 'framer-motion';
+import { LuRocket, LuArrowRightLeft } from 'react-icons/lu';
+import ThemeToggle from './ThemeToggle.jsx';
+import * as api from './api.js';
+import { getApiKey, setApiKey } from './api.js';
+import { shortAddress } from './format.js';
+import Toaster from './components/Toaster.jsx';
+import TransferPage from './pages/TransferPage.jsx';
+import LaunchPage from './pages/LaunchPage.jsx';
+
+const PAGE_TITLE = { transfer: 'Transfer', launch: 'Launch' };
+const PAGE_KEY = 'montra-launcher.page';
+const HEALTH_MS = 15000;
+
+// The native gas token's "address" in Montra's quote list: the zero address.
+export const HYPE = '0x0000000000000000000000000000000000000000';
+
+function savedPage() {
+  try {
+    const p = localStorage.getItem(PAGE_KEY);
+    return p === 'launch' ? 'launch' : 'transfer';
+  } catch {
+    return 'transfer';
+  }
+}
+
+/**
+ * The animation feature set, declared once for the whole console.
+ *
+ * domMax is the smallest set that still carries layout animation, which the
+ * marker travelling between stations needs: nothing in CSS can move an element
+ * between two different parents. Everything on the page is legible without a
+ * single frame of movement, and reducedMotion="user" switches it all off when
+ * the operating system asks.
+ */
+const animation = domMax;
+
+export default function App() {
+  const [page, setPageState] = useState(savedPage);
+  const [health, setHealth] = useState(null);
+  const [healthError, setHealthError] = useState('');
+  const [menu, setMenu] = useState(null);
+  const [quote, setQuote] = useState(HYPE);
+  const [key, setKey] = useState(getApiKey);
+
+  const setPage = (p) => {
+    setPageState(p);
+    try {
+      localStorage.setItem(PAGE_KEY, p);
+    } catch {
+      // Storage can be disabled; the page just resets on reload.
+    }
+  };
+
+  // The health banner re-reads every 15 s, so it follows Montra's RPC state and
+  // the DRY RUN flag without a reload. A failed read says so rather than going stale.
+  const loadHealth = useCallback(async () => {
+    try {
+      setHealth(await api.health());
+      setHealthError('');
+    } catch (err) {
+      setHealthError(err.message);
+    }
+  }, []);
+  useEffect(() => {
+    loadHealth();
+    const t = setInterval(loadHealth, HEALTH_MS);
+    return () => clearInterval(t);
+  }, [loadHealth, key]);
+
+  // The menu (quote assets, tiers, windows, rows) is loaded once, and again if
+  // that failed and the key changed.
+  useEffect(() => {
+    let cancelled = false;
+    api
+      .menu()
+      .then((m) => {
+        if (!cancelled) setMenu(m);
+      })
+      .catch(() => {
+        if (!cancelled) setMenu(null);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [key]);
+
+  const dryRun = Boolean(health && health.dryRun);
+  const live = Boolean(health && !health.dryRun);
+  const rpc = health && health.rpc;
+  const rpcDown = Boolean(rpc && (rpc.ok === false || rpc.reason));
+  const needsKey = Boolean(health && health.apiKeyRequired);
+  const factory = health && health.addresses && health.addresses.factory;
+
+  const common = { health, menu, quote, setQuote, dryRun, live };
+
+  return (
+    // reducedMotion="user" hands the whole question to the operating system.
+    // `strict` refuses the full motion component outright, so the heavy import
+    // cannot creep back in unnoticed.
+    <LazyMotion features={animation} strict>
+      <MotionConfig reducedMotion="user">
+        <Toaster />
+        <div className={`app-shell ${live ? 'is-live' : ''}`}>
+          <aside className="side">
+            <div className="side-brand">
+              <span className="glyph">m</span>
+              <span className="word">
+                montra<b>·</b>launcher
+              </span>
+            </div>
+            <nav className="side-nav">
+              <div className="side-label">Pages</div>
+              <button
+                type="button"
+                className={page === 'transfer' ? 'side-item is-on' : 'side-item'}
+                onClick={() => setPage('transfer')}
+              >
+                <LuArrowRightLeft size={16} aria-hidden="true" />
+                Transfer
+              </button>
+              <button
+                type="button"
+                className={page === 'launch' ? 'side-item is-on' : 'side-item'}
+                onClick={() => setPage('launch')}
+              >
+                <LuRocket size={16} aria-hidden="true" />
+                Launch
+              </button>
+            </nav>
+            <div className="side-foot">
+              <ThemeToggle />
+            </div>
+          </aside>
+
+          {/* The health banner: the mode, the chain, the RPC route, the registry. */}
+          <header className="topbar">
+            <div className="topbar-title">
+              {PAGE_TITLE[page]}
+              <span className="sub">
+                {page === 'transfer'
+                  ? 'dev wallet, bundle wallets, funding and the sweep'
+                  : 'launch with the first buy, wallet buys, selling'}
+              </span>
+            </div>
+
+            <span className="spacer" />
+
+            {health && (
+              <span className="chip">
+                <span className="chip-dot ok" />
+                <span className="k">chain</span>
+                <b className="v">Elysium {health.chainId}</b>
+              </span>
+            )}
+            {rpc && rpc.route && (
+              <span className="chip" title="the route Montra's RPC reports for sends">
+                <span className="k">route</span>
+                <b className="v">{rpc.route}</b>
+              </span>
+            )}
+            {factory && (
+              <span className="chip" title={`Montra factory ${factory}`}>
+                <span className="k">factory</span>
+                <b className="v">{shortAddress(factory)}</b>
+              </span>
+            )}
+            {health && health.multiUser && (
+              <span className="chip">
+                <span className="k">signed in</span>
+                <b className="v">{health.user || 'nobody'}</b>
+              </span>
+            )}
+
+            <div
+              className={`mode-chip ${live ? 'is-live' : ''}`}
+              title={dryRun ? 'nothing is broadcast' : undefined}
+            >
+              {!health ? 'connecting' : live ? 'live' : 'DRY RUN'}
+            </div>
+
+            {needsKey && (
+              <>
+                <input
+                  type="password"
+                  placeholder="API key"
+                  autoComplete="off"
+                  value={key}
+                  onChange={(e) => {
+                    setKey(e.target.value);
+                    setApiKey(e.target.value);
+                  }}
+                />
+                {/* A key that survives a refresh needs a way out that is not
+                    "close every tab": a shared screen is the usual reason. */}
+                {key && (
+                  <button
+                    className="link"
+                    title="clear the key from this tab"
+                    onClick={() => {
+                      setKey('');
+                      setApiKey('');
+                    }}
+                  >
+                    forget
+                  </button>
+                )}
+              </>
+            )}
+
+            {health && health.multiUser && !health.user && (
+              <div className="hint">
+                not signed in — nginx may be swallowing the key field; ask whoever runs this deployment to check the
+                login map
+              </div>
+            )}
+          </header>
+
+          <div className="content">
+            <main>
+              {healthError && !health && (
+                <div className="notice danger">
+                  <h3>The console cannot reach the backend</h3>
+                  <ul>
+                    <li>{healthError}</li>
+                  </ul>
+                </div>
+              )}
+              {dryRun && (
+                <div className="notice">
+                  <h3>DRY RUN</h3>
+                  <ul>
+                    <li>Nothing is broadcast. Plans, previews and job records are real; no transaction leaves the server.</li>
+                  </ul>
+                </div>
+              )}
+              {rpcDown && (
+                <div className="notice warn" role="alert">
+                  <h3>Sends are blocked</h3>
+                  <ul>
+                    <li>
+                      Montra RPC is not accepting sends: {(rpc.reason || 'sends disabled').toString()}. This is Montra's
+                      side, not the console's.
+                    </li>
+                  </ul>
+                </div>
+              )}
+              {/* Both pages stay mounted and only `hidden` toggles, so form state
+                  and a running job's poll survive a page switch. */}
+              <div hidden={page !== 'transfer'}>
+                <TransferPage {...common} />
+              </div>
+              <div hidden={page !== 'launch'}>
+                <LaunchPage {...common} />
+              </div>
+            </main>
+          </div>
+
+          <footer className="statusbar">
+            {health && (
+              <span>
+                <span className="k">chain</span>
+                <b>Elysium {health.chainId}</b>
+              </span>
+            )}
+            {health && health.multiUser && (
+              <span>
+                <span className="k">user</span>
+                <b>{health.user || 'nobody'}</b>
+              </span>
+            )}
+            <span className="spacer" />
+            <span className={!health ? '' : live ? 'live' : 'ok'}>
+              {!health ? 'connecting…' : live ? 'live · spends real funds' : 'dry run · broadcasts nothing'}
+            </span>
+          </footer>
+        </div>
+      </MotionConfig>
+    </LazyMotion>
+  );
+}
