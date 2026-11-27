@@ -34,3 +34,13 @@ test('image type, size and dimensions', () => {
   assert.match(validateImage({ bytes: LIMITS.imageBytes + 1, type: 'image/png', width: 64, height: 64 }).join(), /2 MB/);
   assert.match(validateImage({ bytes: 1000, type: 'image/png', width: 63, height: 64 }).join(), /64/);
 });
+
+test('an unreadable image fails closed, not open', () => {
+  const png = { type: 'image/png' };
+  assert.match(validateImage({ ...png, bytes: 1000, width: undefined, height: 64 }).join(), /could not be read/);
+  assert.match(validateImage({ ...png, bytes: 1000, width: 64, height: undefined }).join(), /could not be read/);
+  assert.match(validateImage({ ...png, bytes: 1000, width: NaN, height: 64 }).join(), /could not be read/);
+  assert.match(validateImage({ ...png, bytes: 0, width: 64, height: 64 }).join(), /empty or unreadable/);
+  assert.match(validateImage({ ...png, width: 64, height: 64 }).join(), /empty or unreadable/);
+  assert.deepEqual(validateImage({ ...png, bytes: 1000, width: 64, height: 64 }), []);
+});

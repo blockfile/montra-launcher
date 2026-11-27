@@ -33,8 +33,11 @@ function validateLaunchInput({ name = '', symbol = '', description = '', socials
 function validateImage({ bytes: size, type, width, height }) {
   const e = [];
   if (!IMAGE_TYPES.includes(type)) e.push('The logo must be PNG, JPEG, WebP or GIF.');
-  if (size > LIMITS.imageBytes) e.push('The logo must be 2 MB or smaller.');
-  if (width < LIMITS.imageMinPx || height < LIMITS.imageMinPx) e.push('The logo must be at least 64 × 64 pixels.');
+  // Fail closed: undefined, NaN or zero values must not slip past the comparisons below.
+  if (!(Number.isFinite(width) && Number.isFinite(height))) e.push('The logo could not be read (no image size).');
+  else if (width < LIMITS.imageMinPx || height < LIMITS.imageMinPx) e.push('The logo must be at least 64 × 64 pixels.');
+  if (!(Number.isFinite(size) && size > 0)) e.push('The logo file is empty or unreadable.');
+  else if (size > LIMITS.imageBytes) e.push('The logo must be 2 MB or smaller.');
   return e;
 }
 
