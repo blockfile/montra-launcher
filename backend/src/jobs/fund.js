@@ -1,0 +1,75 @@
+'use strict';
+const { MaxUint256, getAddress } = require('ethers');
+const { buildHypeTransfer, buildTransfer, buildApprove, GAS } = require('../montra/trade');
+const { HYPE, ERC20 } = require('../montra/abi');
+const { callView } = require('../montra/call');
+const { runStep } = require('./steps');
+
+// A step that already exists as mined, or signed/sent with its raw tx, is
+// settled by runStep (skip, or resend the SAME signed tx). It must never be
+// re-planned from current balances: in top-up mode the balance may already
+// include this very payment, and dropping the step would strand a signed tx.
+function inFlight(handle, key) {
+  const s = handle.get().steps[key];
+  return Boolean(s && (s.status === 'mined' || ((s.status === 'signed' || s.status === 'sent') && s.raw)));
+}
+
+// job.data = { quote, mode: 'exact'|'topup', approveQuote, targets: [{ walletId, address, hypeWei, quoteWei }] }
+async function runFund(ctx, handle, { keystore }) {
+  const { quote, mode, approveQuote, targets } = handle.get().data;
+  const isErc20 = getAddress(quote) !== HYPE;
+  const dev = keystore.signer(keystore.devWallet().id);
+  const { router } = await ctx.montra.addresses();
+
+  for (const t of targets) {
+    if (handle.shouldStop()) return;
+
+    const hypeKey = `hype:${t.walletId}`;
+    if (inFlight(handle, hypeKey)) {
+      await runStep(ctx, handle, hypeKey, { wallet: dev, kind: 'transfer', tx: {} });
+    } else {
+      let hype = BigInt(t.hypeWei);
+      if (mode === 'topup' && hype > 0n) {
+        const bal = BigInt(await ctx.read.call('eth_getBalance', [t.address, 'latest']));
+        hype = hype > bal ? hype - bal : 0n;
+      }
+      if (hype > 0n) {
+        await runStep(ctx, handle, hypeKey, { wallet: dev, kind: 'transfer', tx: { ...buildHypeTransfer({ to: t.address, amount: hype }), gasLimit: GAS.hypeTransfer } });
+      }
+    }
+
+    if (!isErc20) continue;
+    if (handle.shouldStop()) return;
+
+    const quoteKey = `quote:${t.walletId}`;
+    if (inFlight(handle, quoteKey)) {
+      await runStep(ctx, handle, quoteKey, { wallet: dev, kind: 'transfer', tx: {} });
+    } else {
+      let amt = BigInt(t.quoteWei || '0');
+      if (mode === 'topup' && amt > 0n) {
+        const [bal] = await callView(ctx.read, { to: quote, iface: ERC20, fn: 'balanceOf', args: [t.address] });
+        amt = amt > bal ? amt - bal : 0n;
+      }
+      if (amt > 0n) {
+        const tx = buildTransfer({ token: quote, to: t.address, amount: amt });
+        const gas = BigInt(await ctx.read.call('eth_estimateGas', [{ from: dev.address, to: tx.to, data: tx.data }]));
+        await runStep(ctx, handle, quoteKey, { wallet: dev, kind: 'transfer', tx: { ...tx, gasLimit: (gas * 125n) / 100n } });
+      }
+    }
+
+    if (!approveQuote) continue;
+    if (handle.shouldStop()) return;
+    const approveKey = `approveQuote:${t.walletId}`;
+    const wallet = keystore.signer(t.walletId);
+    if (inFlight(handle, approveKey)) {
+      await runStep(ctx, handle, approveKey, { wallet, kind: 'approval', tx: {} });
+    } else {
+      const [allowance] = await callView(ctx.read, { to: quote, iface: ERC20, fn: 'allowance', args: [t.address, router] });
+      if (allowance < MaxUint256 / 2n) {
+        await runStep(ctx, handle, approveKey, { wallet, kind: 'approval', tx: { ...buildApprove({ token: quote, spender: router }), gasLimit: GAS.approve } });
+      }
+    }
+  }
+}
+
+module.exports = { runFund };

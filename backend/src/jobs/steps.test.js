@@ -1,7 +1,7 @@
 'use strict';
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { stepPersist, stepDone, pendingSteps } = require('./steps');
+const { stepPersist, stepDone, pendingSteps, runStep, clearStep } = require('./steps');
 
 // Fake handle: update() applies the mutator to an in-memory job.
 function fakeHandle() {
@@ -63,4 +63,46 @@ test('pendingSteps returns only signed or sent steps that have a raw', () => {
   const pending = pendingSteps(job);
   assert.deepEqual(pending.map((p) => p.key).sort(), ['s', 't']);
   assert.deepEqual(pending.find((p) => p.key === 't'), { key: 't', raw: '0x2', hash: '0xt', nonce: 2 });
+});
+
+test('runStep skips mined, resends pending, sends fresh', async () => {
+  const calls = [];
+  const ctx = { sender: {
+    send: async (o) => { calls.push(['send', o.kind]); await o.persist({ status: 'mined', hash: '0xh', nonce: 1, raw: '0xr', receipt: { blockNumber: '0x1', gasUsed: '0x5208' } }); return { hash: '0xh' }; },
+    resend: async (o) => { calls.push(['resend', o.raw]); return { hash: o.hash }; },
+  } };
+  const job = { steps: { done: { status: 'mined', hash: '0xa' }, half: { status: 'sent', raw: '0xraw', hash: '0xb', nonce: 3 } } };
+  const handle = { get: () => job, update: (m) => m(job) };
+  const wallet = { address: '0x00000000000000000000000000000000000000a1' };
+  assert.deepEqual(await runStep(ctx, handle, 'done', { wallet, tx: {}, kind: 'transfer' }), { skipped: true, hash: '0xa' });
+  await runStep(ctx, handle, 'half', { wallet, tx: {}, kind: 'transfer' });
+  await runStep(ctx, handle, 'new', { wallet, tx: {}, kind: 'transfer' });
+  assert.deepEqual(calls, [['resend', '0xraw'], ['send', 'transfer']]);
+  assert.equal(job.steps.new.kind, 'transfer');
+  assert.equal(job.steps.new.from, wallet.address);
+  assert.ok(job.steps.new.minedAt > 0);
+});
+
+test('a dry-run step (no raw) is sent fresh, never resent', async () => {
+  const calls = [];
+  const ctx = { sender: { send: async () => { calls.push('send'); return {}; }, resend: async () => { calls.push('resend'); } } };
+  const job = { steps: { d: { status: 'signed', hash: '0xd', nonce: 1, dryRun: true } } };
+  await runStep(ctx, { get: () => job, update: (m) => m(job) }, 'd', { wallet: { address: '0xa' }, tx: {}, kind: 'transfer' });
+  assert.deepEqual(calls, ['send']);
+});
+
+test('minedAt is set once and not moved by a later record', async () => {
+  const h = fakeHandle();
+  await stepPersist(h, 'a')({ status: 'mined', hash: '0x1', nonce: 1 });
+  const first = h.job.steps.a.minedAt;
+  h.job.steps.a.minedAt = 5;
+  await stepPersist(h, 'a')({ status: 'mined', hash: '0x1', nonce: 1 });
+  assert.equal(first > 5, true);
+  assert.equal(h.job.steps.a.minedAt, 5);
+});
+
+test('clearStep removes a step', () => {
+  const job = { steps: { a: { status: 'signed' } } };
+  clearStep({ update: (m) => m(job) }, 'a');
+  assert.equal(job.steps.a, undefined);
 });

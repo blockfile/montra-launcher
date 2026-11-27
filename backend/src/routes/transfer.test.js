@@ -1,0 +1,152 @@
+'use strict';
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'montra-transfer-'));
+// Before config.js is first required: it reads process.env at load time.
+process.env.KEYSTORE_PATH = path.join(dir, 'wallets.keystore.json');
+process.env.HISTORY_PATH = path.join(dir, 'history.json');
+process.env.USERS_PATH = path.join(dir, 'users.json');
+process.env.DATA_DIR = dir;
+process.env.KEYSTORE_PASSPHRASE = 'test passphrase for transfer';
+process.env.API_KEY = 'k';
+process.env.ADMIN_USERS = '';
+
+const { keystoreFor } = require('../wallets/keystore');
+const { createJobStore } = require('../jobs/store');
+const { createRunner } = require('../jobs/runner');
+const { fakeRpc } = require('../../test/helpers/fakeRpc');
+const { withServer } = require('../../test/helpers/server');
+const { publicJob, assertSameMode } = require('./jobView');
+
+const ks = keystoreFor('default');
+if (!ks.list().some((w) => w.role === 'dev')) ks.generate(1, { role: 'dev' });
+ks.generate(2, { role: 'bundle' });
+const [B1, B2] = ks.bundleWallets();
+const DEV = ks.devWallet().address;
+
+const H = { 'content-type': 'application/json', 'x-api-key': 'k' };
+const post = (base, p, body, headers = H) => fetch(`${base}${p}`, { method: 'POST', headers, body: JSON.stringify(body) });
+const until = async (fn) => { for (let i = 0; i < 100; i += 1) { if (await fn()) return; await new Promise((r) => setTimeout(r, 10)); } throw new Error('timed out'); };
+
+function makeCtx({ dryRun = true, clock = () => 1_000_000_000_000 } = {}) {
+  const jobs = createJobStore({ dir: fs.mkdtempSync(path.join(dir, 'jobs-')), now: clock });
+  const sends = [];
+  return {
+    sends,
+    config: { dryRun, chainId: 99901, apiKey: 'k', maxWallets: 25 },
+    now: clock,
+    jobs,
+    runner: createRunner({ store: jobs, now: clock }),
+    montra: { addresses: async () => ({ router: '0x00000000000000000000000000000000000000d1' }) },
+    read: fakeRpc({ eth_getBalance: () => '0x0' }),
+    sender: {
+      send: async (o) => {
+        sends.push({ from: o.wallet.address, to: o.tx.to });
+        await o.persist({ status: 'mined', hash: `0x${sends.length}`, nonce: sends.length, raw: '0xSECRETRAW', receipt: { blockNumber: '0x1', gasUsed: '0x5208' } });
+        return { hash: `0x${sends.length}` };
+      },
+      resend: async () => ({}),
+    },
+  };
+}
+
+test('POST /transfer/fund needs the API key', async () => {
+  await withServer(makeCtx(), async (base) => {
+    const r = await post(base, '/api/transfer/fund', { targets: [] }, { 'content-type': 'application/json' });
+    assert.equal(r.status, 401);
+  });
+});
+
+test('fund starts a running job, and GET never exposes any raw', async () => {
+  const ctx = makeCtx();
+  await withServer(ctx, async (base) => {
+    const r = await post(base, '/api/transfer/fund', { targets: [{ walletId: B1.id, hype: '0.05' }, { walletId: B2.id, hype: '0.1' }] });
+    assert.equal(r.status, 200);
+    const { job } = await r.json();
+    assert.ok(job.id);
+    assert.equal(job.status, 'running');
+    assert.equal(job.data.dryRun, true);
+    await until(() => ctx.jobs.get('default', job.id).status === 'done');
+    assert.equal(ctx.jobs.get('default', job.id).steps[`hype:${B1.id}`].raw, '0xSECRETRAW'); // stored on disk
+    const text = await (await fetch(`${base}/api/transfer/fund/${job.id}`)).text();
+    assert.equal(text.includes('"raw"'), false);
+    assert.equal(JSON.parse(text).job.steps[`hype:${B1.id}`].status, 'mined');
+    assert.deepEqual(ctx.sends.map((s) => [s.from, s.to]), [[DEV, B1.address], [DEV, B2.address]]);
+  });
+});
+
+test('a target that is not a bundle wallet is a 400 naming it', async () => {
+  await withServer(makeCtx(), async (base) => {
+    const r = await post(base, '/api/transfer/fund', { targets: [{ walletId: 'nope', hype: '1' }] });
+    assert.equal(r.status, 400);
+    assert.match((await r.json()).error, /nope/);
+  });
+});
+
+test('a non-numeric amount, a duplicate target, a bad mode and no targets are each a 400', async () => {
+  await withServer(makeCtx(), async (base) => {
+    for (const body of [
+      { targets: [{ walletId: B1.id, hype: 'abc' }] },
+      { targets: [{ walletId: B1.id, hype: '1' }, { walletId: B1.id, hype: '1' }] },
+      { mode: 'weird', targets: [{ walletId: B1.id, hype: '1' }] },
+      { targets: [] },
+    ]) {
+      const r = await post(base, '/api/transfer/fund', body);
+      assert.equal(r.status, 400, JSON.stringify(body));
+    }
+  });
+});
+
+test('stop is 200, and an unknown job is 404', async () => {
+  const ctx = makeCtx();
+  await withServer(ctx, async (base) => {
+    const job = ctx.jobs.create('default', 'fund', { targets: [] });
+    assert.equal((await post(base, `/api/transfer/fund/${job.id}/stop`, {})).status, 200);
+    assert.equal((await post(base, '/api/transfer/fund/missing/stop', {})).status, 404);
+  });
+});
+
+test('resume refuses a job created in the other DRY_RUN mode with 409', async () => {
+  const ctx = makeCtx({ dryRun: false });
+  await withServer(ctx, async (base) => {
+    const job = ctx.jobs.create('default', 'fund', { quote: '0x0000000000000000000000000000000000000000', mode: 'exact', targets: [], dryRun: true });
+    const r = await post(base, `/api/transfer/fund/${job.id}/resume`, {});
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, /DRY_RUN/);
+  });
+});
+
+test('assertSameMode treats a missing dryRun flag as false', () => {
+  assert.throws(() => assertSameMode({ config: { dryRun: true } }, { data: {} }), (e) => e.status === 409);
+  assert.doesNotThrow(() => assertSameMode({ config: { dryRun: false } }, { data: {} }));
+});
+
+test('publicJob strips raw from every step and leaves the rest', () => {
+  const out = publicJob({ id: 'j', steps: { a: { raw: '0x1', hash: '0xh' }, b: { raw: '0x2', status: 'sent' } } });
+  assert.deepEqual(out.steps, { a: { hash: '0xh' }, b: { status: 'sent' } });
+  assert.equal(publicJob(null), null);
+});
+
+test('budget counts only the dev wallet mined transfer/approval steps inside 24 h', async () => {
+  const NOW = 1_000_000_000_000;
+  const ctx = makeCtx({ clock: () => NOW });
+  const job = ctx.jobs.create('default', 'fund', {});
+  const H1 = 60 * 60 * 1000;
+  ctx.jobs.update('default', job.id, (j) => {
+    j.steps = {
+      a: { status: 'mined', kind: 'transfer', from: DEV, minedAt: NOW - H1 },
+      b: { status: 'mined', kind: 'approval', from: DEV.toLowerCase(), minedAt: NOW - 23 * H1 },
+      c: { status: 'mined', kind: 'transfer', from: DEV, minedAt: NOW - 25 * H1 }, // too old
+      d: { status: 'mined', kind: 'transfer', from: B1.address, minedAt: NOW - H1 }, // not the dev wallet
+      e: { status: 'sent', kind: 'transfer', from: DEV, minedAt: NOW - H1 }, // not mined
+      f: { status: 'mined', kind: 'trade', from: DEV, minedAt: NOW - H1 }, // not a transfer
+    };
+  });
+  await withServer(ctx, async (base) => {
+    assert.deepEqual(await (await fetch(`${base}/api/transfer/budget`)).json(), { used: 2, limit: 600 });
+  });
+});

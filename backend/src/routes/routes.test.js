@@ -15,15 +15,9 @@ process.env.KEYSTORE_PASSPHRASE = 'test passphrase for routes';
 process.env.API_KEY = 'k';
 process.env.ADMIN_USERS = '';
 
-const { createApp } = require('../../server');
 const { keystoreFor } = require('../wallets/keystore');
 const { fakeRpc } = require('../../test/helpers/fakeRpc');
-
-async function withServer(ctx, fn) {
-  const app = createApp(ctx);
-  const server = await new Promise((r) => { const s = app.listen(0, '127.0.0.1', () => r(s)); });
-  try { await fn(`http://127.0.0.1:${server.address().port}`); } finally { server.close(); }
-}
+const { withServer } = require('../../test/helpers/server');
 
 const ZERO = '0x0000000000000000000000000000000000000000';
 const Q2 = '0x00000000000000000000000000000000000000c2';

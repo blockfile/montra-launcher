@@ -14,7 +14,8 @@ function createApp(ctx) {
   api.use(auth.identify);
   api.use(require('./src/routes/montra')(ctx));
   api.use(require('./src/routes/wallets')(ctx));
-  // Tasks 15-19 mount transfer, launch and sell here.
+  api.use(require('./src/routes/transfer')(ctx));
+  // Tasks 16-19 mount launch and sell here.
   app.use('/api', api);
   app.use('/api', (req, res) => res.status(404).json({ error: 'not found' }));
   const dist = path.join(__dirname, '..', 'frontend', 'dist');
