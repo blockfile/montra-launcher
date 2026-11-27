@@ -1,0 +1,409 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import units from '../../../shared/units.js';
+import * as api from '../api.js';
+import Step from './Step.jsx';
+import { Busy } from './Section.jsx';
+import Modal, { Fact } from './Modal.jsx';
+import Address from './Address.jsx';
+import JobTable from './JobTable.jsx';
+import { usePollJob } from '../lib/usePollJob.js';
+import { fundRows, fundTotals, splitEvenly } from '../lib/fundPlan.js';
+import { fundKeys } from '../lib/stepCell.js';
+import { showUnits } from '../lib/amounts.js';
+import { loadId, saveId } from '../lib/savedJob.js';
+
+const { parseUnits, formatUnits } = units;
+const JOB_KEY = 'montra-launcher.fundJob';
+
+// A job in one of these states can be resumed; a running one can only be stopped.
+const RESUMABLE = new Set(['planned', 'failed', 'stopped', 'needs-reconcile']);
+
+const big = (wei) => BigInt(wei || 0);
+
+/**
+ * Fund the bundle wallets straight from the dev wallet: a server-held job, one
+ * send at a time, with its own ledger. This panel only sizes it and watches it.
+ *
+ * Exact sends precisely what each row says. Top up sends only the difference
+ * between the row and what the wallet already holds, worked out on the server.
+ */
+export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, report, nums = {} }) {
+  const erc20 = Boolean(quote && !quote.native);
+  const decimals = quote ? quote.decimals : 18;
+  const symbol = quote ? quote.symbol : 'HYPE';
+
+  const [entries, setEntries] = useState({});
+  const [hypeTotal, setHypeTotal] = useState('');
+  const [quoteTotal, setQuoteTotal] = useState('');
+  const [mode, setMode] = useState('exact');
+  const [approveQuote, setApproveQuote] = useState(true);
+  const [jobId, setJobIdState] = useState(() => loadId(JOB_KEY));
+  const [busy, setBusy] = useState('');
+  const [confirm, setConfirm] = useState(null); // 'start' | 'resume'
+  const [conflict, setConflict] = useState('');
+  const [budget, setBudget] = useState(null);
+
+  const setJobId = (id) => {
+    setJobIdState(id);
+    saveId(JOB_KEY, id);
+  };
+
+  const job = usePollJob(api.fundJob, jobId);
+  const running = Boolean(job && job.status === 'running');
+  const canResume = Boolean(job && RESUMABLE.has(job.status));
+
+  const hasDev = Boolean(dev);
+  const loadBudget = useCallback(async () => {
+    // The route reads the dev wallet's sends, so there is nothing to ask before it exists.
+    if (!hasDev) return setBudget(null);
+    try {
+      setBudget(await api.budget());
+    } catch {
+      setBudget(null);
+    }
+  }, [hasDev]);
+  // Re-read when a job changes state: its mined sends count against the limit.
+  useEffect(() => {
+    loadBudget();
+  }, [loadBudget, job && job.status]);
+
+  // A finished job changes the balances the totals are weighed against.
+  useEffect(() => {
+    if (job && job.status !== 'running') reload().catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [job && job.status]);
+
+  const setEntry = (id, patch) => setEntries((prev) => ({ ...prev, [id]: { ...(prev[id] || {}), ...patch } }));
+
+  // Never a thrown error in render: a half-typed amount shows as a message instead.
+  const plan = useMemo(() => {
+    const targets = fundRows(wallets, entries).map((t) => (erc20 ? t : { ...t, quote: '' }));
+    try {
+      const totals = fundTotals(targets, decimals);
+      // Top up sends the difference only, so the dev wallet needs just that.
+      let needHype = totals.hype;
+      let needQuote = totals.quote;
+      if (mode === 'topup') {
+        needHype = 0n;
+        needQuote = 0n;
+        for (const t of targets) {
+          const w = wallets.find((x) => x.id === t.walletId);
+          const wantH = parseUnits(t.hype || '0', 18);
+          const wantQ = parseUnits(t.quote || '0', decimals);
+          const hasH = big(w && w.hype);
+          const hasQ = big(w && w.quote);
+          if (wantH > hasH) needHype += wantH - hasH;
+          if (wantQ > hasQ) needQuote += wantQ - hasQ;
+        }
+      }
+      return { targets, totals, needHype, needQuote, error: '' };
+    } catch (err) {
+      return { targets, totals: null, needHype: 0n, needQuote: 0n, error: err.message };
+    }
+  }, [wallets, entries, mode, erc20, decimals]);
+
+  const devHype = big(dev && dev.hype);
+  const devQuote = big(dev && dev.quote);
+  const shortHype = plan.needHype > devHype ? plan.needHype - devHype : 0n;
+  const shortQuote = erc20 && plan.needQuote > devQuote ? plan.needQuote - devQuote : 0n;
+  const short = shortHype > 0n || shortQuote > 0n;
+
+  function split(column) {
+    const total = column === 'hype' ? hypeTotal : quoteTotal;
+    try {
+      const parts = splitEvenly(total, wallets.length, column === 'hype' ? 18 : decimals);
+      setEntries((prev) => {
+        const next = { ...prev };
+        wallets.forEach((w, i) => {
+          next[w.id] = { ...(next[w.id] || {}), [column]: parts[i] };
+        });
+        return next;
+      });
+    } catch (err) {
+      api.notify(err.message, 'error');
+    }
+  }
+
+  async function act(name, fn) {
+    setBusy(name);
+    setConflict('');
+    try {
+      await fn();
+    } catch (err) {
+      // The server's sentence was toasted; a 409 also stays on the panel,
+      // because "resume the earlier job first" is the thing to act on.
+      if (err.status === 409) setConflict(err.message);
+    } finally {
+      setBusy('');
+    }
+  }
+
+  const start = () =>
+    act('start', async () => {
+      const out = await api.fund({
+        quote: quote ? quote.address : undefined,
+        mode,
+        approveQuote: erc20 ? approveQuote : false,
+        targets: plan.targets,
+      });
+      setJobId(out.job.id);
+      report(dryRun ? 'dry-run fund job started' : 'fund job started');
+    });
+
+  const resume = () =>
+    act('resume', async () => {
+      await api.resumeFund(jobId);
+      // The poll only restarts when the id changes, so nudge it by re-setting.
+      setJobIdState(null);
+      setTimeout(() => setJobIdState(jobId), 0);
+      report('fund job resumed');
+    });
+
+  const stop = () =>
+    act('stop', async () => {
+      await api.stopFund(jobId);
+      report('stop requested: the job ends after the send in flight');
+    });
+
+  const rows = wallets.map((w) => ({ id: w.id, address: w.address, label: w.label }));
+  const plannedOf = (r, field) => {
+    const t = job && job.data && Array.isArray(job.data.targets) ? job.data.targets.find((x) => x.walletId === r.id) : null;
+    return Boolean(t && big(t[field]) > 0n);
+  };
+  const columns = [
+    { title: 'HYPE', key: (r) => fundKeys(r.id).hype, planned: (r) => plannedOf(r, 'hypeWei') },
+    ...(erc20
+      ? [
+          { title: symbol, key: (r) => fundKeys(r.id).quote, planned: (r) => plannedOf(r, 'quoteWei') },
+          {
+            title: 'Approval',
+            key: (r) => fundKeys(r.id).approve,
+            planned: (r) => Boolean(job && job.data && job.data.approveQuote) && plannedOf(r, 'quoteWei'),
+          },
+        ]
+      : []),
+  ];
+
+  const nothing = plan.targets.length === 0;
+  const blocked = !dev || nothing || Boolean(plan.error) || running;
+  const budgetLine = budget ? `Dev wallet: ${budget.used} of ${budget.limit} non-trade sends used in 24 h` : null;
+
+  return (
+    <Step {...step}>
+      <p className="lede">
+        Fund the bundle wallets straight from the dev wallet. The sends go out one at a time as a job: it can be stopped,
+        and resumed without paying anyone twice.
+      </p>
+
+      {wallets.length === 0 ? (
+        <p className="hint">Generate bundle wallets in step {nums.wallets} first.</p>
+      ) : (
+        <>
+          <div className="row">
+            <span className="ctl-label">Mode</span>
+            <label>
+              <input type="radio" name="fund-mode" checked={mode === 'exact'} onChange={() => setMode('exact')} /> Exact
+            </label>
+            <label>
+              <input type="radio" name="fund-mode" checked={mode === 'topup'} onChange={() => setMode('topup')} /> Top up to
+            </label>
+            <span className="hint">Top up sends only the difference from what the wallet holds</span>
+          </div>
+
+          <div className="row">
+            <span className="ctl-label">Split evenly</span>
+            <input
+              className="fund-input"
+              placeholder="total HYPE"
+              inputMode="decimal"
+              value={hypeTotal}
+              onChange={(e) => setHypeTotal(e.target.value)}
+            />
+            <button className="ghost" disabled={!hypeTotal} onClick={() => split('hype')}>
+              Split HYPE evenly
+            </button>
+            {erc20 && (
+              <>
+                <input
+                  className="fund-input"
+                  placeholder={`total ${symbol}`}
+                  inputMode="decimal"
+                  value={quoteTotal}
+                  onChange={(e) => setQuoteTotal(e.target.value)}
+                />
+                <button className="ghost" disabled={!quoteTotal} onClick={() => split('quote')}>
+                  Split {symbol} evenly
+                </button>
+              </>
+            )}
+          </div>
+
+          <div className="table-scroll">
+            <table className="wallet-list">
+              <thead>
+                <tr>
+                  <th>Wallet</th>
+                  <th>Holds HYPE</th>
+                  <th>{mode === 'topup' ? 'HYPE to reach' : 'HYPE to send'}</th>
+                  {erc20 && <th>Holds {symbol}</th>}
+                  {erc20 && <th>{mode === 'topup' ? `${symbol} to reach` : `${symbol} to send`}</th>}
+                </tr>
+              </thead>
+              <tbody>
+                {wallets.map((w) => (
+                  <tr key={w.id}>
+                    <td className="addr">
+                      <Address value={w.address} />
+                    </td>
+                    <td>{showUnits(w.hype)}</td>
+                    <td>
+                      <input
+                        className="fund-input"
+                        inputMode="decimal"
+                        aria-label={`HYPE for ${w.address}`}
+                        value={(entries[w.id] && entries[w.id].hype) || ''}
+                        onChange={(e) => setEntry(w.id, { hype: e.target.value })}
+                      />
+                    </td>
+                    {erc20 && <td>{showUnits(w.quote, decimals)}</td>}
+                    {erc20 && (
+                      <td>
+                        <input
+                          className="fund-input"
+                          inputMode="decimal"
+                          aria-label={`${symbol} for ${w.address}`}
+                          value={(entries[w.id] && entries[w.id].quote) || ''}
+                          onChange={(e) => setEntry(w.id, { quote: e.target.value })}
+                        />
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          {erc20 && (
+            <div className="row">
+              <label>
+                <input type="checkbox" checked={approveQuote} onChange={(e) => setApproveQuote(e.target.checked)} /> Approve
+                quote for buys
+              </label>
+              <span className="hint">each funded wallet approves {symbol} for the Montra router, so its buy needs no extra step</span>
+            </div>
+          )}
+
+          <div className="row">
+            <span className="hint">
+              {plan.error ? (
+                <span className="job-total short">{plan.error}</span>
+              ) : (
+                <>
+                  Sending {plan.targets.length} wallet{plan.targets.length === 1 ? '' : 's'}:{' '}
+                  <b>{formatUnits(plan.needHype, 18, 6)} HYPE</b>
+                  {erc20 && (
+                    <>
+                      {' '}
+                      and <b>{formatUnits(plan.needQuote, decimals, 6)} {symbol}</b>
+                    </>
+                  )}
+                  {dev && (
+                    <>
+                      {' '}
+                      of the dev wallet's {showUnits(dev.hype)} HYPE{erc20 ? ` and ${showUnits(dev.quote, decimals)} ${symbol}` : ''}
+                    </>
+                  )}
+                  , before gas.
+                </>
+              )}
+            </span>
+          </div>
+          {short && (
+            <p className="job-total short" role="alert">
+              Short by {shortHype > 0n ? `${formatUnits(shortHype, 18, 6)} HYPE` : ''}
+              {shortHype > 0n && shortQuote > 0n ? ' and ' : ''}
+              {shortQuote > 0n ? `${formatUnits(shortQuote, decimals, 6)} ${symbol}` : ''} in the dev wallet. Deposit more, or
+              lower the amounts.
+            </p>
+          )}
+          {budgetLine && <p className="hint">{budgetLine}</p>}
+
+          {conflict && (
+            <div className="notice danger" role="alert">
+              <h3>The server refused to start</h3>
+              <ul>
+                <li>{conflict}</li>
+                {canResume && <li>An earlier fund job can still be resumed below. Do that first.</li>}
+              </ul>
+            </div>
+          )}
+
+          <div className="row">
+            <Busy className="spend" busy={busy === 'start'} disabled={blocked} onClick={() => setConfirm('start')}>
+              Start
+            </Busy>
+            <Busy busy={busy === 'stop'} disabled={!running} onClick={stop}>
+              Stop
+            </Busy>
+            <Busy
+              className="spend"
+              busy={busy === 'resume'}
+              disabled={!canResume || Boolean(busy)}
+              onClick={() => setConfirm('resume')}
+            >
+              Resume
+            </Busy>
+            {nothing && <span className="hint">enter an amount for at least one wallet</span>}
+          </div>
+
+          <JobTable job={job} rows={rows} columns={columns} />
+        </>
+      )}
+
+      <Modal
+        open={Boolean(confirm)}
+        title={confirm === 'resume' ? 'Resume the fund job?' : 'Fund the bundle wallets?'}
+        question={null}
+        confirmLabel={confirm === 'resume' ? 'Resume funding' : dryRun ? 'Start (dry run)' : 'Start funding'}
+        onConfirm={() => {
+          const which = confirm;
+          setConfirm(null);
+          if (which === 'resume') resume();
+          else start();
+        }}
+        onCancel={() => setConfirm(null)}
+      >
+        {dryRun && (
+          <div className="notice">
+            <h3>DRY RUN: nothing will be broadcast</h3>
+          </div>
+        )}
+        <div className="modal-facts">
+          {confirm === 'resume' ? (
+            <Fact label="Job">{jobId}</Fact>
+          ) : (
+            <>
+              <Fact label="Wallets">{plan.targets.length}</Fact>
+              <Fact label="Mode">{mode === 'topup' ? 'Top up to (sends the difference)' : 'Exact'}</Fact>
+              <Fact label="HYPE">{formatUnits(plan.needHype, 18, 6)}</Fact>
+              {erc20 && <Fact label={symbol}>{formatUnits(plan.needQuote, decimals, 6)}</Fact>}
+              {erc20 && <Fact label="Approvals">{approveQuote ? 'yes' : 'no'}</Fact>}
+              <Fact label="From" mono>
+                {dev && dev.address}
+              </Fact>
+            </>
+          )}
+        </div>
+        {!dryRun && <p>This sends real funds from the dev wallet.</p>}
+        {short && (
+          <div className="notice warn">
+            <h3>The dev wallet is short</h3>
+            <ul>
+              <li>Some of these sends will be refused for lack of funds.</li>
+            </ul>
+          </div>
+        )}
+      </Modal>
+    </Step>
+  );
+}

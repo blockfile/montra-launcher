@@ -750,3 +750,29 @@ button.btn-primary:hover:not(:disabled),
     transition: none;
   }
 }
+
+/* Transfer page: one status cell per step of a fund or sweep job. */
+.job-cell {
+  font-family: var(--mono, 'JetBrains Mono', monospace);
+  font-size: 12px;
+  color: var(--dim);
+}
+.job-cell.ok {
+  color: var(--jade);
+}
+.job-cell.wait {
+  color: var(--amber);
+}
+.job-cell.bad {
+  color: var(--vermilion);
+}
+.job-total {
+  display: block;
+  margin-top: 4px;
+}
+.job-total.short {
+  color: var(--vermilion);
+}
+.fund-input {
+  width: 9em;
+}
