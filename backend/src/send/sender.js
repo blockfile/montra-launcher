@@ -5,7 +5,7 @@ const { explainRefusal } = require('../montra/errors');
 const { RpcError } = require('../rpc/client');
 
 class SendError extends Error {
-  constructor(message, { action, code, revert, hash, nonce } = {}) {
+  constructor(message, { action, code, revert, hash, nonce, maybeSent = false } = {}) {
     super(message);
     this.name = 'SendError';
     this.action = action;
@@ -13,6 +13,8 @@ class SendError extends Error {
     this.revert = revert;
     this.hash = hash;
     this.nonce = nonce;
+    // true when these bytes may be on the wire or already landed: never sign different ones.
+    this.maybeSent = Boolean(maybeSent);
   }
 }
 
@@ -56,7 +58,7 @@ function createSender({ rpc, feeRpc = rpc, scheduler, receipts, nonces, chainId 
     // account's next intent does not collide. Montra answers nonce-blocked /
     // nonce-high with `next` if the transaction was in fact dropped.
     nonces.confirm(address, nonce);
-    return new SendError(message, { action: 'unconfirmed', hash, nonce });
+    return new SendError(message, { action: 'unconfirmed', hash, nonce, maybeSent: true });
   }
 
   async function finish({ address, hash, raw, nonce, persist }) {
@@ -70,7 +72,7 @@ function createSender({ rpc, feeRpc = rpc, scheduler, receipts, nonces, chainId 
     nonces.confirm(address, nonce);
     const ok = receipt.status === '0x1' || receipt.status === 1 || receipt.status === 1n;
     await persist({ status: ok ? 'mined' : 'reverted', raw, hash, nonce, receipt });
-    if (!ok) throw new SendError('The transaction was mined but reverted.', { action: 'reverted', hash });
+    if (!ok) throw new SendError('The transaction was mined but reverted.', { action: 'reverted', hash, nonce, maybeSent: true });
     return { hash, nonce, raw, receipt };
   }
 
@@ -118,6 +120,7 @@ function createSender({ rpc, feeRpc = rpc, scheduler, receipts, nonces, chainId 
       }
     }
 
+    try {
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
       tried.set(hash, { raw, nonce });
       let r = null;
@@ -174,6 +177,10 @@ function createSender({ rpc, feeRpc = rpc, scheduler, receipts, nonces, chainId 
     }
     if (maybeSent) throw unconfirmed(address, { hash, nonce }, `Gave up after ${maxAttempts} attempts; the transaction may still land.`);
     throw new SendError(`Gave up after ${maxAttempts} attempts.`, { action: 'exhausted', hash });
+    } catch (err) {
+      if (err instanceof SendError && maybeSent) err.maybeSent = true;
+      throw err;
+    }
   }
 
   function send({ wallet, tx, kind = 'trade', priority = 1, persist = noop, reconcile }) {

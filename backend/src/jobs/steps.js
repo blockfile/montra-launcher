@@ -1,5 +1,7 @@
 'use strict';
 
+const REFUSED = new Set(['permanent', 'revert', 'funds', 'barred']);
+
 function stepPersist(handle, key, meta = {}) {
   return async (rec) => {
     handle.update((job) => {
@@ -31,11 +33,26 @@ function pendingSteps(job) {
 async function runStep(ctx, handle, key, { wallet, tx, kind = 'trade', priority = 1, reconcile }) {
   const s = handle.get().steps[key];
   if (s && s.status === 'mined') return { skipped: true, hash: s.hash };
+  // Dropped by the pending-send guard: a later job may have replaced it. Terminal
+  // for this job; signing again here could pay twice.
+  if (s && s.status === 'dropped') return { skipped: true, dropped: true, hash: s.hash };
   const persist = stepPersist(handle, key, { kind, from: wallet.address });
-  if (s && (s.status === 'signed' || s.status === 'sent') && s.raw) {
-    return ctx.sender.resend({ address: wallet.address, raw: s.raw, hash: s.hash, nonce: s.nonce, kind, priority, persist, reconcile });
+  try {
+    if (s && (s.status === 'signed' || s.status === 'sent') && s.raw) {
+      return await ctx.sender.resend({ address: wallet.address, raw: s.raw, hash: s.hash, nonce: s.nonce, kind, priority, persist, reconcile });
+    }
+    return await ctx.sender.send({ wallet, tx, kind, priority, persist, reconcile });
+  } catch (err) {
+    // Refused before anything was posted: the signed bytes are dead, so the step
+    // must not look pending (it would block the pending-send guard forever).
+    if (err && err.name === 'SendError' && err.maybeSent === false && REFUSED.has(err.action)) {
+      handle.update((job) => {
+        const cur = job.steps[key];
+        if (cur) { cur.status = 'refused'; cur.refusedAt = Date.now(); cur.code = err.code; }
+      });
+    }
+    throw err;
   }
-  return ctx.sender.send({ wallet, tx, kind, priority, persist, reconcile });
 }
 
 function clearStep(handle, key) { handle.update((job) => { delete job.steps[key]; }); }

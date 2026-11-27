@@ -140,3 +140,24 @@ test('HYPE quote: no quote transfer and no approval steps at all', async () => {
   await runFund(ctx, handle, { keystore });
   assert.deepEqual(Object.keys(job.steps), ['hype:w1']);
 });
+
+test('resume: a dropped step signs nothing for that key, and says so in the log', async () => {
+  const { ctx, sends, handle, keystore } = fundSetup({
+    targets: [t('w1', '0.05')],
+    steps: { 'hype:w1': { status: 'dropped', raw: '0xraw0', hash: '0xold', nonce: 4 } },
+  });
+  const logs = [];
+  handle.log = (m) => logs.push(m);
+  await runFund(ctx, handle, { keystore });
+  assert.equal(sends.length, 0);
+  assert.match(logs[0], /^hype:w1 was dropped; a later job may have replaced it\. Start a new fund \(top up\)/);
+});
+
+test('resume in topup mode: a dropped step is not re-planned from the balance either', async () => {
+  const { ctx, sends, handle, keystore } = fundSetup({
+    mode: 'topup', targets: [t('w1', '0.05')], hypeBal: { [W1]: 0n },
+    steps: { 'hype:w1': { status: 'dropped', raw: '0xraw0', hash: '0xold', nonce: 4 } },
+  });
+  await runFund(ctx, handle, { keystore });
+  assert.equal(sends.length, 0);
+});

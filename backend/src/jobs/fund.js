@@ -11,7 +11,14 @@ const { runStep } = require('./steps');
 // include this very payment, and dropping the step would strand a signed tx.
 function inFlight(handle, key) {
   const s = handle.get().steps[key];
-  return Boolean(s && (s.status === 'mined' || ((s.status === 'signed' || s.status === 'sent') && s.raw)));
+  return Boolean(s && (s.status === 'mined' || s.status === 'dropped' || ((s.status === 'signed' || s.status === 'sent') && s.raw)));
+}
+
+// runStep returns { dropped } for a step the pending-send guard dropped: say so, send nothing.
+async function step(ctx, handle, key, opts) {
+  const out = await runStep(ctx, handle, key, opts);
+  if (out && out.dropped) handle.log(`${key} was dropped; a later job may have replaced it. Start a new fund (top up) if the wallet still needs it.`);
+  return out;
 }
 
 // job.data = { quote, mode: 'exact'|'topup', approveQuote, targets: [{ walletId, address, hypeWei, quoteWei }] }
@@ -26,7 +33,7 @@ async function runFund(ctx, handle, { keystore }) {
 
     const hypeKey = `hype:${t.walletId}`;
     if (inFlight(handle, hypeKey)) {
-      await runStep(ctx, handle, hypeKey, { wallet: dev, kind: 'transfer', tx: {} });
+      await step(ctx, handle, hypeKey, { wallet: dev, kind: 'transfer', tx: {} });
     } else {
       let hype = BigInt(t.hypeWei);
       if (mode === 'topup' && hype > 0n) {
@@ -34,7 +41,7 @@ async function runFund(ctx, handle, { keystore }) {
         hype = hype > bal ? hype - bal : 0n;
       }
       if (hype > 0n) {
-        await runStep(ctx, handle, hypeKey, { wallet: dev, kind: 'transfer', tx: { ...buildHypeTransfer({ to: t.address, amount: hype }), gasLimit: GAS.hypeTransfer } });
+        await step(ctx, handle, hypeKey, { wallet: dev, kind: 'transfer', tx: { ...buildHypeTransfer({ to: t.address, amount: hype }), gasLimit: GAS.hypeTransfer } });
       }
     }
 
@@ -43,7 +50,7 @@ async function runFund(ctx, handle, { keystore }) {
 
     const quoteKey = `quote:${t.walletId}`;
     if (inFlight(handle, quoteKey)) {
-      await runStep(ctx, handle, quoteKey, { wallet: dev, kind: 'transfer', tx: {} });
+      await step(ctx, handle, quoteKey, { wallet: dev, kind: 'transfer', tx: {} });
     } else {
       let amt = BigInt(t.quoteWei || '0');
       if (mode === 'topup' && amt > 0n) {
@@ -53,7 +60,7 @@ async function runFund(ctx, handle, { keystore }) {
       if (amt > 0n) {
         const tx = buildTransfer({ token: quote, to: t.address, amount: amt });
         const gas = BigInt(await ctx.read.call('eth_estimateGas', [{ from: dev.address, to: tx.to, data: tx.data }]));
-        await runStep(ctx, handle, quoteKey, { wallet: dev, kind: 'transfer', tx: { ...tx, gasLimit: (gas * 125n) / 100n } });
+        await step(ctx, handle, quoteKey, { wallet: dev, kind: 'transfer', tx: { ...tx, gasLimit: (gas * 125n) / 100n } });
       }
     }
 
@@ -62,11 +69,11 @@ async function runFund(ctx, handle, { keystore }) {
     const approveKey = `approveQuote:${t.walletId}`;
     const wallet = keystore.signer(t.walletId);
     if (inFlight(handle, approveKey)) {
-      await runStep(ctx, handle, approveKey, { wallet, kind: 'approval', tx: {} });
+      await step(ctx, handle, approveKey, { wallet, kind: 'approval', tx: {} });
     } else {
       const [allowance] = await callView(ctx.read, { to: quote, iface: ERC20, fn: 'allowance', args: [t.address, router] });
       if (allowance < MaxUint256 / 2n) {
-        await runStep(ctx, handle, approveKey, { wallet, kind: 'approval', tx: { ...buildApprove({ token: quote, spender: router }), gasLimit: GAS.approve } });
+        await step(ctx, handle, approveKey, { wallet, kind: 'approval', tx: { ...buildApprove({ token: quote, spender: router }), gasLimit: GAS.approve } });
       }
     }
   }

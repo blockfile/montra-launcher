@@ -106,3 +106,41 @@ test('clearStep removes a step', () => {
   clearStep({ update: (m) => m(job) }, 'a');
   assert.equal(job.steps.a, undefined);
 });
+
+test('runStep on a dropped step signs nothing and reports dropped', async () => {
+  const calls = [];
+  const ctx = { sender: { send: async () => { calls.push('send'); return {}; }, resend: async () => { calls.push('resend'); } } };
+  const job = { steps: { d: { status: 'dropped', raw: '0xr', hash: '0xh', nonce: 1 } } };
+  const out = await runStep(ctx, { get: () => job, update: (m) => m(job) }, 'd', { wallet: { address: '0xa' }, tx: {}, kind: 'transfer' });
+  assert.deepEqual(out, { skipped: true, dropped: true, hash: '0xh' });
+  assert.deepEqual(calls, []);
+});
+
+const sendErr = (over) => Object.assign(new Error('refused'), { name: 'SendError', ...over });
+
+test('a never-posted refusal marks the step refused, keeps hash and nonce, and rethrows', async () => {
+  const ctx = { sender: { send: async (o) => { await o.persist({ status: 'signed', raw: '0xr', hash: '0xh', nonce: 3 }); throw sendErr({ action: 'permanent', code: 'gas-low', maybeSent: false }); } } };
+  const job = { steps: {} };
+  const handle = { get: () => job, update: (m) => m(job) };
+  await assert.rejects(runStep(ctx, handle, 'k', { wallet: { address: '0xa' }, tx: {}, kind: 'transfer' }), /refused/);
+  assert.equal(job.steps.k.status, 'refused');
+  assert.equal(job.steps.k.hash, '0xh');
+  assert.equal(job.steps.k.nonce, 3);
+  assert.equal(job.steps.k.code, 'gas-low');
+  assert.ok(job.steps.k.refusedAt > 0);
+});
+
+test('a refusal of a resend (maybeSent true) leaves the step pending', async () => {
+  const ctx = { sender: { resend: async () => { throw sendErr({ action: 'revert', code: 'revert', maybeSent: true }); } } };
+  const job = { steps: { k: { status: 'sent', raw: '0xr', hash: '0xh', nonce: 3 } } };
+  await assert.rejects(runStep(ctx, { get: () => job, update: (m) => m(job) }, 'k', { wallet: { address: '0xa' }, tx: {}, kind: 'transfer' }));
+  assert.equal(job.steps.k.status, 'sent');
+});
+
+test('runStep on a refused step sends fresh', async () => {
+  const calls = [];
+  const ctx = { sender: { send: async () => { calls.push('send'); return {}; }, resend: async () => { calls.push('resend'); } } };
+  const job = { steps: { k: { status: 'refused', raw: '0xr', hash: '0xh', nonce: 3 } } };
+  await runStep(ctx, { get: () => job, update: (m) => m(job) }, 'k', { wallet: { address: '0xa' }, tx: {}, kind: 'transfer' });
+  assert.deepEqual(calls, ['send']);
+});

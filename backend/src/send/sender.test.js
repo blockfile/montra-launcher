@@ -356,3 +356,20 @@ test('resend sends the identical bytes, or just waits if it already has a receip
   assert.equal(c.sent.length, 0);
   assert.ok(out.receipt);
 });
+
+test('maybeSent is false for a first send refused before posting (gas-low), and for exhausted waits', async () => {
+  const { sender, wallet } = setup({ sendHandler: () => { throw refuse({ montra: 'gas-low' }); } });
+  await assert.rejects(sender.send({ wallet, tx: { to: TO, gasLimit: 21000n } }), (e) => e instanceof SendError && e.action === 'permanent' && e.maybeSent === false);
+});
+
+test('maybeSent is true for every resend refusal', async () => {
+  const { sender, wallet } = setup({ sendHandler: () => { throw refuse({ montra: 'gas-low' }); }, lookup: () => null });
+  await assert.rejects(sender.resend({ address: wallet.address, raw: '0x02', hash: '0xh', nonce: 0 }), (e) => e instanceof SendError && e.action === 'permanent' && e.maybeSent === true);
+});
+
+test('maybeSent is true when a first send times out and then is refused, and for unconfirmed', async () => {
+  const s = setup({ lookup: () => null, sendHandler: (raw, n) => { if (n === 1) throw new Error('timeout'); throw refuse({ montra: 'gas-low' }); } });
+  await assert.rejects(s.sender.send({ wallet: s.wallet, tx: { to: TO, gasLimit: 21000n } }), (e) => e instanceof SendError && e.maybeSent === true);
+  const u = setup({ lookup: () => null, sendHandler: (raw, n) => { if (n === 1) throw new Error('timeout'); throw refuse({ montra: 'nonce-low', next: 1 }); } });
+  await assert.rejects(u.sender.send({ wallet: u.wallet, tx: { to: TO, gasLimit: 21000n } }), (e) => e.action === 'unconfirmed' && e.maybeSent === true);
+});

@@ -42,7 +42,7 @@ function makeCtx({ dryRun = true, clock = () => 1_000_000_000_000, receipt = nul
     jobs,
     runner: createRunner({ store: jobs, now: clock }),
     montra: { addresses: async () => ({ router: '0x00000000000000000000000000000000000000d1' }) },
-    read: fakeRpc({ eth_getBalance: () => '0x0', eth_getTransactionReceipt: () => receipt, eth_getTransactionCount: () => `0x${count.toString(16)}` }),
+    read: fakeRpc({ eth_getBalance: () => '0x0', eth_getTransactionReceipt: () => receipt, eth_getTransactionByHash: () => null, eth_getTransactionCount: () => `0x${count.toString(16)}` }),
     sender: {
       send: async (o) => {
         sends.push({ from: o.wallet.address, to: o.tx.to });
@@ -179,14 +179,27 @@ test('a new fund is refused when the earlier transfer has a receipt that was not
   });
 });
 
-test('a provably dead earlier step is marked dropped and the new fund starts', async () => {
-  const ctx = makeCtx({ count: 6 });
+test('a provably dead earlier step is dropped only on a second check 15 s later, then the new fund starts', async () => {
+  const t = { now: 1_000_000_000_000 };
+  const ctx = makeCtx({ count: 6, clock: () => t.now });
   const old = earlier(ctx);
   await withServer(ctx, async (base) => {
+    assert.equal((await fund1(base)).status, 409);
+    assert.equal(ctx.jobs.get('default', old.id).steps['hype:' + B1.id].status, 'sent');
+    t.now += 15_000;
     const r = await fund1(base);
     assert.equal(r.status, 200);
     assert.equal(ctx.jobs.get('default', old.id).steps['hype:' + B1.id].status, 'dropped');
     await until(() => ctx.sends.length === 1);
+  });
+});
+
+test('an earlier step refused before posting (refused) does not block a new fund', async () => {
+  const ctx = makeCtx({ count: 0 });
+  const old = earlier(ctx, { status: 'refused', code: 'gas-low' });
+  await withServer(ctx, async (base) => {
+    assert.equal((await fund1(base)).status, 200);
+    assert.equal(ctx.jobs.get('default', old.id).steps['hype:' + B1.id].status, 'refused');
   });
 });
 
