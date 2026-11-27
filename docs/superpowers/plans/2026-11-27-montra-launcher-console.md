@@ -4206,6 +4206,7 @@ The value check reads the fee once to decide whether to skip. The sender reads i
 
 `POST /api/transfer/sweep`:
 - `walletIds` must be bundle wallets; the dev wallet is never swept;
+- before creating the job, `await assertNoPendingSends(ctx, req.user.id, accounts)` (from `jobs/pending.js`, Task 15). A new job never starts while an earlier job has a send from the same wallets that may still land; add a 409 route test for it;
 - `tokens` = `[token, quote]`, filtered to present non-HYPE addresses;
 - accounts = the wallets' addresses.
 
@@ -4631,6 +4632,7 @@ In `routes/launch.js`:
   - the job must exist, be of type `launch` with status `planned`, and be younger than 30 minutes (409 otherwise);
   - `assertSameMode(ctx, job)`, from `routes/jobView.js`: a plan made in dry run never launches live (409);
   - accounts = dev + every buy wallet;
+  - before starting, `await assertNoPendingSends(ctx, req.user.id, accounts)` (from `jobs/pending.js`, Task 15): 409 while an earlier job has a send from the dev or a buy wallet that may still land; add a route test;
   - `ctx.runner.start({ …, run: (h) => runLaunch(ctx, h, { keystore, history: historyFor(req.user.id) }) })`.
 - **`GET /launch/:id`** → `publicJob`.
 - **`POST /launch/:id/resume`:** only for `stopped | failed | needs-reconcile` launch jobs, and only after `assertSameMode(ctx, job)`.
@@ -4753,6 +4755,7 @@ module.exports = { runSell };
 
 `clearStep` followed by re-seeding `amountIn` leaves the step with no `status`, so `runStep` sends fresh. Keep that order. Write `routes/sell.js` on the fund routes' pattern:
 - validate `token` (an address with code, and `tokenView` succeeds), `walletIds` (the user's dev or bundle wallets), `pct` (an integer 1-100), `recipient` and `slippageBps`;
+- before creating the job, `await assertNoPendingSends(ctx, req.user.id, accounts)` (from `jobs/pending.js`, Task 15): 409 while an earlier job has a send from these wallets that may still land; add a route test;
 - accounts = the selling wallets;
 - resume calls `assertSameMode(ctx, job)` first;
 - add route tests: 401, 400 for a bad pct or an unknown wallet, 200 starting a job, and 409 resuming a dry-run job on a live server.
