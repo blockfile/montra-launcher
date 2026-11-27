@@ -48,3 +48,62 @@ test('two jobs sharing a signing account cannot run at once', async () => {
   await until(() => !runner.isRunning(a.id));
   runner.start({ user: 'u', job: b, accounts: ['0xabc'], run: async () => {} });
 });
+
+// A store whose update() starts throwing once `armed` is set (disk full, file gone, EPERM).
+function flakyStore() {
+  const { store } = setup();
+  const flaky = { armed: false };
+  const wrapped = {
+    ...store,
+    update: (user, id, mutator) => {
+      if (flaky.armed) throw new Error('disk gone');
+      return store.update(user, id, mutator);
+    },
+  };
+  return { store, wrapped, flaky };
+}
+
+async function withQuietLog(fn) {
+  const orig = console.error;
+  const logged = [];
+  console.error = (...args) => logged.push(args.join(' '));
+  try { return await fn(logged); } finally { console.error = orig; }
+}
+
+async function withUnhandled(fn) {
+  const seen = [];
+  const onUnhandled = (reason) => seen.push(reason);
+  process.on('unhandledRejection', onUnhandled);
+  try { await fn(); await new Promise((r) => setTimeout(r, 20)); } finally { process.off('unhandledRejection', onUnhandled); }
+  return seen;
+}
+
+test('a run that throws while the failure write also throws: no unhandled rejection, lock released', async () => {
+  const { store, wrapped, flaky } = flakyStore();
+  const runner = createRunner({ store: wrapped });
+  const job = store.create('u', 'fund', {});
+  const other = store.create('u', 'sweep', {});
+  const seen = await withUnhandled(() => withQuietLog(async () => {
+    runner.start({ user: 'u', job, accounts: ['0xA'], run: async () => { flaky.armed = true; throw new Error('boom'); } });
+    await until(() => !runner.isRunning(job.id));
+  }));
+  assert.deepEqual(seen, []);
+  flaky.armed = false;
+  runner.start({ user: 'u', job: other, accounts: ['0xa'], run: async () => {} });
+  await until(() => store.get('u', other.id).status === 'done');
+});
+
+test('a successful run whose final write throws: no unhandled rejection, lock released', async () => {
+  const { store, wrapped, flaky } = flakyStore();
+  const runner = createRunner({ store: wrapped });
+  const job = store.create('u', 'fund', {});
+  const other = store.create('u', 'sweep', {});
+  const seen = await withUnhandled(() => withQuietLog(async () => {
+    runner.start({ user: 'u', job, accounts: ['0xA'], run: async () => { flaky.armed = true; } });
+    await until(() => !runner.isRunning(job.id));
+  }));
+  assert.deepEqual(seen, []);
+  flaky.armed = false;
+  runner.start({ user: 'u', job: other, accounts: ['0xa'], run: async () => {} });
+  await until(() => store.get('u', other.id).status === 'done');
+});

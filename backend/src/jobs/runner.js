@@ -27,16 +27,27 @@ function createRunner({ store, now = Date.now }) {
       shouldStop: () => state.stop,
       log: (message) => store.update(user, job.id, (j) => { j.log.push({ at: now(), message }); }),
     };
+    // A failed write here (file gone, disk full, Windows EPERM/EBUSY) must not
+    // crash the process or keep the account locked: log it and carry on.
+    const finish = (mutator) => {
+      try {
+        store.update(user, job.id, mutator);
+      } catch (err) {
+        console.error(`job ${job.id}: could not record status: ${err.message}`);
+      }
+    };
     (async () => {
       try {
         await run(handle);
-        store.update(user, job.id, (j) => { j.status = state.stop ? 'stopped' : 'done'; });
+        finish((j) => { j.status = state.stop ? 'stopped' : 'done'; });
       } catch (err) {
-        store.update(user, job.id, (j) => { j.status = state.stop ? 'stopped' : 'failed'; j.error = err.message; });
+        finish((j) => { j.status = state.stop ? 'stopped' : 'failed'; j.error = err.message; });
       } finally {
         running.delete(job.id);
       }
-    })();
+    })().catch((err) => {
+      console.error(`job ${job.id}: runner error: ${err && err.message}`);
+    });
     return started;
   }
 
