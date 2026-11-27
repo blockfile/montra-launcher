@@ -10,6 +10,11 @@ const { runStep, clearStep } = require('./steps');
 
 const SELL_DEADLINE_S = 20;
 const RETRY_REVERTS = new Set(['TooLittleReceived', 'Expired']);
+// The records that let the next wallet's sell in. Not 'signed': the sender stores it before it
+// waits for its scheduler slot, so with that gate every wallet signs at once and queues, and the
+// last ones reach Montra after their 20 s deadline. 'sent' is stored once Montra took the bytes,
+// right after the slot, so the next sell signs at most about one slot (3.1 s) before its own.
+const OPENS = new Set(['sent', 'mined', 'reverted']);
 const succeeded = (r) => r.status === '0x1' || r.status === 1 || r.status === 1n || r.status === '1';
 const mayBePosted = (s) => Boolean(s && (s.status === 'mined' || ((s.status === 'signed' || s.status === 'sent') && s.raw)));
 
@@ -34,7 +39,24 @@ async function runSell(ctx, handle, { keystore }) {
   const view = await T.tokenView(ctx.read, lens, token);
   const devAddr = keystore.devWallet().address;
   const to = recipient === 'self' ? null : devAddr;
-  const results = await Promise.allSettled(walletIds.map((id) => sellOne(ctx, handle, { keystore, id, token, pct, to, slippageBps, router, view })));
+  // Sells enter the sender one at a time, in plan order: wallet k+1 quotes and signs only once
+  // wallet k's sell has entered (see OPENS) or wallet k is finished. A wallet that throws, is
+  // skipped or has nothing to sell lets the next one in as soon as its own turn has come, never
+  // before (its approval and balance reads run ahead of its turn). Approvals are not gated.
+  let gate = Promise.resolve();
+  const results = await Promise.allSettled(walletIds.map((id) => {
+    const turn = gate;
+    let open;
+    gate = new Promise((resolve) => { open = resolve; });
+    const entered = () => { turn.then(open); };
+    return (async () => {
+      try {
+        return await sellOne(ctx, handle, { keystore, id, token, pct, to, slippageBps, router, view, turn, entered });
+      } finally {
+        entered();
+      }
+    })();
+  }));
   handle.update((j) => {
     j.data.result = walletIds.map((id, i) => {
       const s = j.steps[`sell:${id}`] || {};
@@ -49,7 +71,7 @@ async function runSell(ctx, handle, { keystore }) {
   if (failed) throw new Error(`${failed} of ${walletIds.length} sells failed; Resume retries only those.`);
 }
 
-async function sellOne(ctx, handle, { keystore, id, token, pct, to, slippageBps, router, view }) {
+async function sellOne(ctx, handle, { keystore, id, token, pct, to, slippageBps, router, view, turn = Promise.resolve(), entered = () => {} }) {
   if (handle.shouldStop()) return;
   const wallet = keystore.signer(id);
   const key = `sell:${id}`;
@@ -66,10 +88,12 @@ async function sellOne(ctx, handle, { keystore, id, token, pct, to, slippageBps,
   if (handle.shouldStop()) return;
 
   const recorded = handle.get().steps[key];
+  const onPersist = (rec) => { if (OPENS.has(rec.status)) entered(); };
 
   // Mined, dropped, or bytes that may be on the wire: settle what is on record, never re-sign.
   if (recorded && (recorded.status === 'mined' || recorded.status === 'dropped' || mayBePosted(recorded))) {
-    await runStep(ctx, handle, key, { wallet, kind: 'trade', tx: {} });
+    if (mayBePosted(recorded) && recorded.status !== 'mined') await turn;
+    await runStep(ctx, handle, key, { wallet, kind: 'trade', tx: {}, onPersist });
     return;
   }
   // A refused or reverted step is re-signed only if its hash never landed successfully.
@@ -95,6 +119,8 @@ async function sellOne(ctx, handle, { keystore, id, token, pct, to, slippageBps,
 
   if (handle.shouldStop()) return;
   handle.update((j) => { j.steps[key] = { ...(j.steps[key] || {}), amountIn: amountIn.toString() }; });
+  // This wallet's turn: quoted and signed only now, so its deadline and minimum are the state it is sent into.
+  await turn;
   const attempt = async () => {
     if (handle.shouldStop()) return null;
     const q = await T.quoteExactIn(ctx.read, router, { key: view.key, zeroForOne: T.sellDirection(view.quoteIsCurrency0), amountIn });
@@ -102,7 +128,7 @@ async function sellOne(ctx, handle, { keystore, id, token, pct, to, slippageBps,
     if (!(minOut > 0n)) throw new Error(`The sell for wallet ${id} would have a minimum output of 0; not selling without slippage protection.`);
     const { timestamp } = await latestBlock(ctx.read);
     const tx = T.buildSell({ router, key: view.key, quoteIsCurrency0: view.quoteIsCurrency0, amountIn, minOut, recipient: to || wallet.address, deadline: timestamp + SELL_DEADLINE_S });
-    return runStep(ctx, handle, key, { wallet, kind: 'trade', tx: { ...tx, gasLimit: T.GAS.swapCap } });
+    return runStep(ctx, handle, key, { wallet, kind: 'trade', tx: { ...tx, gasLimit: T.GAS.swapCap }, onPersist });
   };
   try {
     await attempt();
