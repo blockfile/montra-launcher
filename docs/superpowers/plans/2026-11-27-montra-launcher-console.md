@@ -4440,7 +4440,7 @@ git commit -m "feat(launch): preflight plan (live reads, predictions, first-buy 
 **Files:**
 - Create: `backend/src/jobs/launch.js`, `backend/src/jobs/launch.test.js`
 - Modify: `backend/src/routes/launch.js` (`POST /launch`, `GET /launch/:id`, `POST /launch/:id/resume`, `GET /launches`), `backend/src/routes/launch.test.js`
-- Modify: `backend/src/send/sender.js` and `sender.test.js`. **Step 0, test-first:** every `SendError` thrown after an attempt *may have been sent* (the sender's internal `maybeSent` is true, which includes every `resend()`) carries `maybeSent: true`. Every other `SendError` carries `maybeSent: false`. Add one test for each case. The job retry guards below depend on this flag: a buy or sell is re-quoted and re-signed **only** when `err.maybeSent === false` **and** the step's recorded hash has no receipt.
+- Check (do not re-implement): `backend/src/send/sender.js` already gives every `SendError` a `maybeSent` boolean (added in Task 15 fix round 2). **Step 0:** confirm it with a quick test if none covers it: every `SendError` thrown after an attempt *may have been sent* (the sender's internal `maybeSent` is true, which includes every `resend()`) carries `maybeSent: true`. Every other `SendError` carries `maybeSent: false`. Add one test for each case. The job retry guards below depend on this flag: a buy or sell is re-quoted and re-signed **only** when `err.maybeSent === false` **and** the step's recorded hash has no receipt.
 
 **Interfaces:**
 - Consumes:
