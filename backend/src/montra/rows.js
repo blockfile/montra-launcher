@@ -15,6 +15,8 @@ function normalizeRow(id, cfg) {
     tierPct: totalFeePips / 10000,
     window: seconds > 0 ? { startPips, seconds } : null,
     enabled: Boolean(cfg.enabled),
+    exists: Boolean(cfg.exists),
+    wellFormed: (startPips === 0 && seconds === 0) || (startPips > 0 && seconds > 0),
     moduleSetId: Number(cfg.moduleSetId),
   };
 }
@@ -28,7 +30,11 @@ async function loadMenu(rpc, factory) {
 
 function findRow(menu, { quote, tierPct, windowSec = 0 }) {
   const q = getAddress(quote);
-  return menu.find((r) => r.enabled && r.quote === q && r.tierPct === tierPct && (r.window ? r.window.seconds : 0) === windowSec) || null;
+  const hits = menu.filter((r) => r.exists && r.enabled && r.wellFormed && r.quote === q && r.tierPct === tierPct && (r.window ? r.window.seconds : 0) === windowSec);
+  if (hits.length > 1) {
+    throw new Error(`Montra menu has several rows for ${q} ${tierPct}% ${windowSec}s (ids ${hits.map((r) => r.id).join(', ')}); refusing to guess.`);
+  }
+  return hits[0] || null;
 }
 
 async function getModuleSet(rpc, factory, moduleSetId) {

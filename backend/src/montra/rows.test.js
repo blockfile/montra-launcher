@@ -11,10 +11,10 @@ const MONTRA = '0x00000000000000000000000000000000000000aa';
 
 // Field values by the names normalizeRow reads (implementation-facts.md §1.2 / §3).
 const RAW = [
-  { quote: HYPE, totalFeePips: 10000, earlyBuyFeeStartPips: 0, earlyBuyFeeWindow: 0, enabled: true, moduleSetId: 1 },
-  { quote: HYPE, totalFeePips: 20000, earlyBuyFeeStartPips: 0, earlyBuyFeeWindow: 0, enabled: true, moduleSetId: 1 },
-  { quote: HYPE, totalFeePips: 10000, earlyBuyFeeStartPips: 990000, earlyBuyFeeWindow: 5, enabled: true, moduleSetId: 1 },
-  { quote: MONTRA, totalFeePips: 10000, earlyBuyFeeStartPips: 0, earlyBuyFeeWindow: 0, enabled: false, moduleSetId: 2 },
+  { quote: HYPE, totalFeePips: 10000, earlyBuyFeeStartPips: 0, earlyBuyFeeWindow: 0, enabled: true, exists: true, moduleSetId: 1 },
+  { quote: HYPE, totalFeePips: 20000, earlyBuyFeeStartPips: 0, earlyBuyFeeWindow: 0, enabled: true, exists: true, moduleSetId: 1 },
+  { quote: HYPE, totalFeePips: 10000, earlyBuyFeeStartPips: 990000, earlyBuyFeeWindow: 5, enabled: true, exists: true, moduleSetId: 1 },
+  { quote: MONTRA, totalFeePips: 10000, earlyBuyFeeStartPips: 0, earlyBuyFeeWindow: 0, enabled: false, exists: true, moduleSetId: 2 },
 ];
 
 function encodeConfig(fields) {
@@ -60,6 +60,32 @@ test('getModuleSet returns the three module addresses, checksummed', async () =>
   assert.deepEqual(Object.keys(m), ['hook', 'tokenMaster', 'splitterMaster']);
   assert.match(m.hook, /^0x[0-9a-fA-F]{40}$/);
   assert.equal(m.hook.toLowerCase(), '0x0000000000000000000000000000000000000f09');
+});
+
+const row = (o) => ({ id: 0, quote: HYPE, totalFeePips: 10000, tierPct: 1, window: null, enabled: true, exists: true, wellFormed: true, moduleSetId: 1, ...o });
+
+test('findRow refuses duplicates instead of taking the first', () => {
+  const menu = [row({ id: 3 }), row({ id: 7 })];
+  assert.throws(() => findRow(menu, { quote: HYPE, tierPct: 1, windowSec: 0 }), /several rows.*ids 3, 7); refusing to guess/);
+});
+
+test('findRow ignores an enabled row that does not exist', () => {
+  assert.equal(findRow([row({ exists: false })], { quote: HYPE, tierPct: 1, windowSec: 0 }), null);
+});
+
+test('a malformed (start > 0, window 0) row is skipped', async () => {
+  RAW.push({ quote: HYPE, totalFeePips: 30000, earlyBuyFeeStartPips: 990000, earlyBuyFeeWindow: 0, enabled: true, exists: true, moduleSetId: 1 });
+  try {
+    const menu = await loadMenu(menuRpc(), FACTORY_ADDR);
+    assert.equal(menu[4].wellFormed, false);
+    assert.equal(findRow(menu, { quote: HYPE, tierPct: 3, windowSec: 0 }), null);
+  } finally { RAW.pop(); }
+});
+
+test('same quote, tier and seconds with different starts is ambiguous', () => {
+  const w = (startPips) => ({ window: { startPips, seconds: 5 } });
+  const menu = [row({ id: 1, ...w(990000) }), row({ id: 2, ...w(500000) })];
+  assert.throws(() => findRow(menu, { quote: HYPE, tierPct: 1, windowSec: 5 }), /several rows/);
 });
 
 function pick({ id, quote, tierPct, window, enabled }) { return { id, quote, tierPct, window, enabled }; }
