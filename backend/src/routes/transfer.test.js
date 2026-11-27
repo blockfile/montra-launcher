@@ -32,7 +32,7 @@ const H = { 'content-type': 'application/json', 'x-api-key': 'k' };
 const post = (base, p, body, headers = H) => fetch(`${base}${p}`, { method: 'POST', headers, body: JSON.stringify(body) });
 const until = async (fn) => { for (let i = 0; i < 100; i += 1) { if (await fn()) return; await new Promise((r) => setTimeout(r, 10)); } throw new Error('timed out'); };
 
-function makeCtx({ dryRun = true, clock = () => 1_000_000_000_000 } = {}) {
+function makeCtx({ dryRun = true, clock = () => 1_000_000_000_000, receipt = null, count = 0 } = {}) {
   const jobs = createJobStore({ dir: fs.mkdtempSync(path.join(dir, 'jobs-')), now: clock });
   const sends = [];
   return {
@@ -42,7 +42,7 @@ function makeCtx({ dryRun = true, clock = () => 1_000_000_000_000 } = {}) {
     jobs,
     runner: createRunner({ store: jobs, now: clock }),
     montra: { addresses: async () => ({ router: '0x00000000000000000000000000000000000000d1' }) },
-    read: fakeRpc({ eth_getBalance: () => '0x0' }),
+    read: fakeRpc({ eth_getBalance: () => '0x0', eth_getTransactionReceipt: () => receipt, eth_getTransactionCount: () => `0x${count.toString(16)}` }),
     sender: {
       send: async (o) => {
         sends.push({ from: o.wallet.address, to: o.tx.to });
@@ -148,5 +148,52 @@ test('budget counts only the dev wallet mined transfer/approval steps inside 24 
   });
   await withServer(ctx, async (base) => {
     assert.deepEqual(await (await fetch(`${base}/api/transfer/budget`)).json(), { used: 2, limit: 600 });
+  });
+});
+
+const earlier = (ctx, over = {}) => {
+  const old = ctx.jobs.create('default', 'fund', { quote: '0x0000000000000000000000000000000000000000', mode: 'topup', targets: [], dryRun: true });
+  ctx.jobs.update('default', old.id, (j) => { j.status = 'failed'; j.steps = { ['hype:' + B1.id]: { status: 'sent', raw: '0xOLD', hash: '0xold', nonce: 5, kind: 'transfer', from: DEV, ...over } }; });
+  return old;
+};
+const fund1 = (base) => post(base, '/api/transfer/fund', { mode: 'topup', targets: [{ walletId: B1.id, hype: '0.05' }] });
+
+test('a new fund is refused (409) while an earlier job transfer may still land, and nothing is sent', async () => {
+  const ctx = makeCtx({ count: 5 });
+  earlier(ctx);
+  await withServer(ctx, async (base) => {
+    const r = await fund1(base);
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, /may still land or has not been recorded/);
+    assert.equal(ctx.sends.length, 0);
+    assert.equal(ctx.jobs.list('default', { type: 'fund' }).length, 1);
+  });
+});
+
+test('a new fund is refused when the earlier transfer has a receipt that was not recorded', async () => {
+  const ctx = makeCtx({ count: 9, receipt: { blockNumber: '0x1' } });
+  earlier(ctx);
+  await withServer(ctx, async (base) => {
+    assert.equal((await fund1(base)).status, 409);
+    assert.equal(ctx.sends.length, 0);
+  });
+});
+
+test('a provably dead earlier step is marked dropped and the new fund starts', async () => {
+  const ctx = makeCtx({ count: 6 });
+  const old = earlier(ctx);
+  await withServer(ctx, async (base) => {
+    const r = await fund1(base);
+    assert.equal(r.status, 200);
+    assert.equal(ctx.jobs.get('default', old.id).steps['hype:' + B1.id].status, 'dropped');
+    await until(() => ctx.sends.length === 1);
+  });
+});
+
+test('a pending step from an unrelated wallet does not block a new fund', async () => {
+  const ctx = makeCtx({ count: 0 });
+  earlier(ctx, { from: B2.address });
+  await withServer(ctx, async (base) => {
+    assert.equal((await fund1(base)).status, 200);
   });
 });

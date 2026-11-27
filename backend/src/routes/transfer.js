@@ -7,6 +7,7 @@ const { parseUnits } = require('../../../shared/units');
 const { HYPE, ERC20 } = require('../montra/abi');
 const { callView } = require('../montra/call');
 const { runFund } = require('../jobs/fund');
+const { assertNoPendingSends } = require('../jobs/pending');
 const { publicJob, assertSameMode } = require('./jobView');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -48,6 +49,9 @@ module.exports = function transferRoutes(ctx) {
         } catch (e) { throw badRequest(`${w.label || w.address}: ${e.message}`); }
       });
       const dev = ks.devWallet();
+      // An earlier job that failed unconfirmed is not running, so the runner lock
+      // does not see it, and balances cannot see a transfer still in the inbox.
+      await assertNoPendingSends(ctx, req.user.id, [dev.address, ...parsed.map((p) => p.address)]);
       const job = ctx.jobs.create(req.user.id, 'fund', { quote: quoteAddr, mode, approveQuote: Boolean(approveQuote), targets: parsed, dryRun: Boolean(ctx.config.dryRun) });
       assertSameMode(ctx, job);
       const started = start(req, job, [dev.address, ...parsed.map((p) => p.address)], (h) => runFund(ctx, h, { keystore: ks }));
