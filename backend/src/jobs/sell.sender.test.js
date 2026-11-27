@@ -154,11 +154,22 @@ test('I2: a resumed sell still before its deadline is resent as it is, never re-
   assert.equal(s.job().steps['sell:w1'].hash, old.hash);
 });
 
+// The resend of `old` reaches Montra only after its deadline: the clock passes it as the bytes
+// arrive, and the chain itself answers Expired (it runs every send once before posting it).
+function pastDeadlineAtResend(s, old, { then = () => {} } = {}) {
+  const base = s.chain.handlers.eth_sendRawTransaction;
+  s.chain.handlers.eth_sendRawTransaction = (params) => {
+    if (params[0] === old.raw) { s.clock.advance((old.deadline - START_S + 100) * 1000); then(); }
+    return base(params);
+  };
+}
+
 test('I2: Montra answering Expired to a resend, with no receipt, is dead: re-quoted and sold once', async () => {
-  // The local read says the deadline has not passed yet, so only Montra's own run says Expired.
+  // At the start the deadline has not passed, so the job's own check leaves the sell. The resend
+  // reaches Montra after it (Expired), and the latest block read next is past it too.
   const old = await oldSell(START_S + 100);
-  const expired = new RpcError({ code: 3, message: 'execution reverted', data: ALL_ERRORS.encodeErrorResult('Expired', [BigInt(old.deadline)]) });
-  const s = realSetup({ ids: ['w1'], steps: { 'sell:w1': old }, onSend: (rec) => { if (rec.raw === old.raw) throw expired; } });
+  const s = realSetup({ ids: ['w1'], steps: { 'sell:w1': old } });
+  pastDeadlineAtResend(s, old);
   await s.run();
   assert.deepEqual(s.chain.attempts.map((a) => a.raw === old.raw), [true, false]);
   assert.equal(sellsTo(s).length, 1);
@@ -168,9 +179,9 @@ test('I2: Montra answering Expired to a resend, with no receipt, is dead: re-quo
 
 test('I2: an Expired answer to a resend is not dead when its receipt shows up: nothing is re-signed', async () => {
   const old = await oldSell(START_S + 100);
-  const expired = new RpcError({ code: 3, message: 'execution reverted', data: ALL_ERRORS.encodeErrorResult('Expired', [BigInt(old.deadline)]) });
-  let s;
-  s = realSetup({ ids: ['w1'], steps: { 'sell:w1': old }, onSend: (rec) => { if (rec.raw === old.raw) { s.chain.land(old.hash); throw expired; } } });
+  // Past its deadline when Montra runs it, so only the receipt keeps it from being dead.
+  const s = realSetup({ ids: ['w1'], steps: { 'sell:w1': old } });
+  pastDeadlineAtResend(s, old, { then: () => s.chain.land(old.hash) });
   await assert.rejects(s.run(), /1 of 1 sells failed/);
   assert.equal(sellsTo(s).length, 0, 'no second sell');
   const step = s.job().steps['sell:w1'];
@@ -280,8 +291,9 @@ test('a pinned count the read node cannot answer (it lacks the block) is no dead
 
 test('Montra answering Expired to a resend while the read node shows its nonce used: not dead, nothing re-signed', async () => {
   const old = await oldSell(START_S + 100);
-  const expired = new RpcError({ code: 3, message: 'execution reverted', data: ALL_ERRORS.encodeErrorResult('Expired', [BigInt(old.deadline)]) });
-  const s = realSetup({ ids: ['w1'], steps: { 'sell:w1': old }, onSend: (rec) => { if (rec.raw === old.raw) throw expired; } });
+  // Past its deadline when Montra runs it, so only the nonce keeps it from being dead.
+  const s = realSetup({ ids: ['w1'], steps: { 'sell:w1': old } });
+  pastDeadlineAtResend(s, old);
   const base = s.chain.handlers.eth_getTransactionCount;
   s.chain.handlers.eth_getTransactionCount = (params) => (/^0x/.test(params[1]) ? '0x1' : base(params));
   const seen = traceStatus(s, 'sell:w1');
@@ -307,4 +319,31 @@ test('a sell the guard retires for a new job is dropped, and resuming its old jo
   assert.equal(s.job().steps['sell:w1'].status, 'dropped');
   assert.equal(s.job().steps['sell:w1'].hash, old.hash);
   assert.deepEqual(s.job().data.result.map((r) => r.status), ['dropped']);
+});
+
+// ---- Montra's Expired answer is dead only if the latest block read next is past the deadline:
+// only such a block is at or after any block the trade could have landed in.
+const expiredRefusal = (deadline) => new RpcError({ code: 3, message: 'execution reverted', data: ALL_ERRORS.encodeErrorResult('Expired', [BigInt(deadline)]) });
+
+test('Montra answering Expired to a resend while the read node\'s latest block predates the landing (not past the deadline): no expiry, no second sell', async () => {
+  const old = await oldSell(START_S + 10, { nonce: 0 });
+  const s = realSetup({ ids: ['w1'], steps: { 'sell:w1': old } });
+  await landNow(s, old); // landed in block L, before its deadline
+  const L = Number(BigInt(s.chain.receipts.get(old.hash).blockNumber));
+  hideReceipt(s, old.hash, () => true);
+  s.clock.advance(60_000); // the chain and Montra are past the deadline
+  // The read node's latest block is L-1, at a time not past the deadline: the count pinned to it
+  // is 0. It lags through the job's own check and the read right after Montra's answer.
+  let lagging = Infinity;
+  const baseBlock = s.chain.handlers.eth_getBlockByNumber;
+  s.chain.handlers.eth_getBlockByNumber = (p) => (lagging-- > 0 ? { number: toQuantity(L - 1), timestamp: toQuantity(START_S), baseFeePerGas: toQuantity(500_000_000n) } : baseBlock(p));
+  const baseSend = s.chain.handlers.eth_sendRawTransaction;
+  s.chain.handlers.eth_sendRawTransaction = (p) => { if (p[0] === old.raw) { lagging = 1; throw expiredRefusal(old.deadline); } return baseSend(p); };
+  const seen = traceStatus(s, 'sell:w1');
+  const taken = s.chain.sent.length;
+  await assert.rejects(s.run(), /1 of 1 sells failed/);
+  assert.equal(s.chain.sent.length, taken, 'no second sell was posted');
+  assert.equal(seen.includes('expired'), false, `statuses: ${seen.join(', ')}`);
+  assert.equal(s.job().steps['sell:w1'].hash, old.hash);
+  assert.equal(s.job().steps['sell:w1'].status, 'sent');
 });

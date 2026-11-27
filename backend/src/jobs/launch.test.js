@@ -1009,12 +1009,26 @@ test('I2: a resumed buy still before its deadline is resent as it is', async () 
   assert.equal(s.of('trade', W1).length, 1);
 });
 
-test('I2: an Expired answer to a resent buy, with no receipt, is re-quoted and bought once', async () => {
-  const s = await launchSetup({ fail: unconfirmedW1 });
+// W1's unconfirmed buy, given real signed bytes so its deadline can be read from them. Its resend
+// is answered Expired; with `late` the chain's time has passed the deadline by then, so the
+// latest block read next is past it. `also(r)` runs first (a receipt that shows, say).
+async function expiredResend(o = {}, { late = true, also = () => {} } = {}) {
+  const s = await launchSetup({ fail: unconfirmedW1, ...o });
   await assert.rejects(s.run(), /1 of 2 wallets/);
+  const real = await signedLike(s.of('trade', W1)[0], 2);
+  s.handle.update((j) => { Object.assign(j.steps['buy:w1'], real); });
   const old = s.job().steps['buy:w1'];
   s.fx.fail = null;
-  s.fx.onResend = (r) => { throw refusal('Expired', { hash: r.hash, maybeSent: true }); };
+  s.fx.onResend = (r, { chain }) => {
+    if (late) chain.ts = old.deadline + 1;
+    also(r);
+    throw refusal('Expired', { hash: r.hash, maybeSent: true });
+  };
+  return { s, old };
+}
+
+test('I2: an Expired answer to a resent buy, with no receipt, is re-quoted and bought once', async () => {
+  const { s, old } = await expiredResend();
   await s.run();
   assert.equal(s.resends.length, 1);
   const w1 = s.of('trade', W1);
@@ -1025,20 +1039,25 @@ test('I2: an Expired answer to a resent buy, with no receipt, is re-quoted and b
 });
 
 test('I2: an Expired answer to a resent buy whose hash has a receipt is never re-bought', async () => {
-  const s = await launchSetup({ fail: unconfirmedW1 });
-  await assert.rejects(s.run(), /1 of 2 wallets/);
-  s.fx.fail = null;
-  s.fx.onResend = (r) => { s.receipts[r.hash] = ok(99); throw refusal('Expired', { hash: r.hash, maybeSent: true }); };
+  let s;
+  ({ s } = await expiredResend({}, { also: (r) => { s.receipts[r.hash] = ok(99); } }));
   await s.run().catch(() => {});
   assert.equal(s.of('trade', W1).length, 1, 'no second buy');
 });
 
 test('an Expired answer to a resent buy while the read node shows its nonce used is never re-bought', async () => {
-  const s = await launchSetup({ fail: unconfirmedW1, countAt: () => '0x9' });
-  await assert.rejects(s.run(), /1 of 2 wallets/);
-  const old = s.job().steps['buy:w1'];
-  s.fx.fail = null;
-  s.fx.onResend = (r) => { throw refusal('Expired', { hash: r.hash, maybeSent: true }); };
+  const { s, old } = await expiredResend({ countAt: () => '0x9' });
+  await assert.rejects(s.run(), /1 of 1 wallets/);
+  assert.equal(s.resends.length, 1);
+  assert.equal(s.of('trade', W1).length, 1, 'no second buy');
+  assert.equal(s.job().steps['buy:w1'].hash, old.hash);
+  assert.notEqual(s.job().steps['buy:w1'].status, 'expired');
+});
+
+test('an Expired answer to a resent buy while the latest block is not past its deadline is never re-bought', async () => {
+  // A lagging read node: its latest block may predate the block the buy landed in.
+  const { s, old } = await expiredResend({}, { late: false });
+  assert.ok(s.chain.ts <= old.deadline);
   await assert.rejects(s.run(), /1 of 1 wallets/);
   assert.equal(s.resends.length, 1);
   assert.equal(s.of('trade', W1).length, 1, 'no second buy');

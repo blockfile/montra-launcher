@@ -230,17 +230,18 @@ test('I2: a replaced nonce on a trade is still dropped (terminal), not expired',
   assert.equal(job.steps['sell:w1'].status, 'dropped');
 });
 
-// ---- expiredOnResend: Montra's Expired answer to a resend is dead only if the nonce was unused.
+// ---- expiredOnResend: Montra's Expired answer to a resend is dead only if the latest block is past
+// the deadline and the nonce was unused there.
 const { expiredOnResend } = require('./pending');
 const { SendError } = require('../send/sender');
 
-function resendSetup({ step, count = 5, receipt = null, tx = null, pinnedError = false }) {
+function resendSetup({ step, count = 5, receipt = null, tx = null, pinnedError = false, blockTime = D + 50 }) {
   const job = { id: 'j', steps: { 'sell:w1': step } };
   const handle = { get: () => job, update: (m) => { m(job); return job; } };
   const ctx = {
     now: () => 1234,
     read: fakeRpc({
-      eth_getBlockByNumber: () => ({ number: '0x10', timestamp: `0x${(D - 50).toString(16)}`, baseFeePerGas: '0x5' }),
+      eth_getBlockByNumber: () => ({ number: '0x10', timestamp: `0x${blockTime.toString(16)}`, baseFeePerGas: '0x5' }),
       eth_getTransactionCount: ([, tag]) => { if (pinnedError && /^0x/.test(tag)) throw new Error('header not found'); return `0x${count.toString(16)}`; },
       eth_getTransactionReceipt: () => receipt,
       eth_getTransactionByHash: () => tx,
@@ -276,4 +277,29 @@ test('expiredOnResend: a pinned count that cannot be read is not dead (fail clos
   const { ctx, handle, job } = resendSetup({ step, count: 5, pinnedError: true });
   assert.equal(await expiredOnResend(ctx, handle, 'sell:w1', step, expiredErr()), false);
   assert.equal(job.steps['sell:w1'].status, 'sent');
+});
+
+test('expiredOnResend: a latest block at or before the deadline is not dead, even with the nonce unused there', async () => {
+  // The block may predate the one the trade landed in, so a count pinned to it proves nothing.
+  for (const blockTime of [D, D - 50]) {
+    const step = await tradeStep();
+    const { ctx, handle, job } = resendSetup({ step, count: 5, blockTime });
+    assert.equal(await expiredOnResend(ctx, handle, 'sell:w1', step, expiredErr()), false, `block time ${blockTime}`);
+    assert.equal(job.steps['sell:w1'].status, 'sent');
+  }
+});
+
+test('expiredOnResend: a step whose bytes carry no readable deadline is not dead', async () => {
+  const cases = [
+    await tradeStep({ deadline: D - 500 }, { deadline: D }),
+    await tradeStep({ hash: `0x${'ab'.repeat(32)}` }),
+    await tradeStep({ kind: 'transfer' }),
+    await tradeStep({ nonce: 6 }),
+    { ...sent({ kind: 'trade', from: TRADER.address, deadline: D }) }, // placeholder bytes
+  ];
+  for (const step of cases) {
+    const { ctx, handle, job } = resendSetup({ step, count: 5, blockTime: D + 100 });
+    assert.equal(await expiredOnResend(ctx, handle, 'sell:w1', step, expiredErr()), false, JSON.stringify({ kind: step.kind, nonce: step.nonce }));
+    assert.equal(job.steps['sell:w1'].status, 'sent');
+  }
 });

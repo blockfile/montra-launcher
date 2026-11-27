@@ -190,17 +190,21 @@ async function expireDeadTrades(ctx, handle, keys) {
 
 /**
  * True, after marking the step 'expired', when `err` is Montra's Expired answer to a resend of
- * the step's bytes, their nonce was still unused at the latest block (read first, the count
- * pinned to it: nonceUnusedAt), and their hash has no receipt and no transaction. Montra refuses
- * a used or in-flight nonce before it runs a send (docs 2162, 2230, 2232), so an Expired run
- * means these exact bytes were run past their deadline with their nonce still free: they can
- * only revert. A read node that shows the nonce used overrules that. False otherwise, and on
- * any read error (the step is left as it was, pending).
+ * the step's bytes and the read node agrees they are dead, by the rule expireDeadTrades uses:
+ * the latest block B (read first) is past the deadline the bytes carry (tradeDeadline), the
+ * nonce was still unused at B (the count pinned to it: nonceUnusedAt), and the hash has no
+ * receipt and no transaction. Montra's answer alone is not enough. A trade that succeeded landed
+ * in a block whose time is at or before its deadline, and only a B past the deadline is sure to
+ * be at or after that block; a lagging B from before it shows the nonce unused. False otherwise,
+ * and on any read error: the step is left as it was, pending, and a later Resume's
+ * expireDeadTrades settles it.
  */
 async function expiredOnResend(ctx, handle, key, step, err) {
   if (!err || err.name !== 'SendError' || !err.revert || err.revert.name !== 'Expired' || !step || !step.hash) return false;
   try {
     const block = await latestBlock(ctx.read);
+    const deadline = tradeDeadline(step);
+    if (deadline === null || !(block.timestamp > deadline)) return false;
     if (!(await nonceUnusedAt(ctx, step, block))) return false;
     if (await ctx.read.call('eth_getTransactionReceipt', [step.hash])) return false;
     if (await ctx.read.call('eth_getTransactionByHash', [step.hash])) return false;
