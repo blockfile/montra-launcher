@@ -97,3 +97,21 @@ function defaultFor(input) {
   if (input.type.startsWith('bytes')) return '0x' + '00'.repeat(Number(input.type.slice(5)) || 0);
   return '';
 }
+
+test('decodeRevert unwraps UnexpectedRevert layers to the inner error', () => {
+  const inner = ALL_ERRORS.encodeErrorResult('PoolNotInitialized', []);
+  const wrapped = ALL_ERRORS.encodeErrorResult('UnexpectedRevert', [inner]);
+  const r = decodeRevert(wrapped);
+  assert.equal(r.name, 'PoolNotInitialized');
+  assert.equal(explainRefusal(new RpcError({ code: 3, message: 'execution reverted', data: wrapped })).revert.name, 'PoolNotInitialized');
+});
+
+test('decodeRevert unwraps UnexpectedRevertBytes and WrappedError, and keeps the wrapper when the inner bytes are unknown', () => {
+  const inner = ALL_ERRORS.encodeErrorResult('PoolNotInitialized', []);
+  const viaBytes = ALL_ERRORS.encodeErrorResult('UnexpectedRevertBytes', [inner]);
+  assert.equal(decodeRevert(viaBytes).name, 'PoolNotInitialized');
+  const wrappedErr = ALL_ERRORS.encodeErrorResult('WrappedError', ['0x0000000000000000000000000000000000000001', '0x12345678', inner, '0x']);
+  assert.equal(decodeRevert(wrappedErr).name, 'PoolNotInitialized');
+  const opaque = ALL_ERRORS.encodeErrorResult('UnexpectedRevert', ['0xdeadbeef']);
+  assert.equal(decodeRevert(opaque).name, 'UnexpectedRevert');
+});

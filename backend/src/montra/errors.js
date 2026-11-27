@@ -50,16 +50,26 @@ function hexFrom(data) {
   return null;
 }
 
+function parseOne(hex) {
+  try { return ALL_ERRORS.parseError(hex) || null; } catch { return null; }
+}
+
+// Unwraps UnexpectedRevert / UnexpectedRevertBytes (arg 0) and WrappedError (arg 2,
+// facts §8.3), at most 4 layers. Returns the innermost decodable error, or the
+// last decodable wrapper when the bytes inside it do not decode.
 function decodeRevert(data) {
-  const hex = hexFrom(data);
-  if (!hex) return null;
-  try {
-    const parsed = ALL_ERRORS.parseError(hex);
-    if (!parsed) return null;
-    return { name: parsed.name, args: parsed.args, selector: parsed.selector, message: MESSAGES[parsed.name] || `Reverted: ${parsed.name}` };
-  } catch {
-    return null;
+  let hex = hexFrom(data);
+  let parsed = hex ? parseOne(hex) : null;
+  for (let i = 0; parsed && i < 4; i++) {
+    const idx = parsed.name === 'WrappedError' ? 2 : (parsed.name === 'UnexpectedRevert' || parsed.name === 'UnexpectedRevertBytes') ? 0 : -1;
+    if (idx < 0) break;
+    const innerHex = hexFrom(parsed.args[idx]);
+    const inner = innerHex ? parseOne(innerHex) : null;
+    if (!inner) break;
+    parsed = inner;
   }
+  if (!parsed) return null;
+  return { name: parsed.name, args: parsed.args, selector: parsed.selector, message: MESSAGES[parsed.name] || `Reverted: ${parsed.name}` };
 }
 
 function explainRefusal(err) {
