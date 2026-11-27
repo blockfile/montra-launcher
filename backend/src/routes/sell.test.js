@@ -59,6 +59,8 @@ function makeCtx({ dryRun = true, count = 0, health = OPEN } = {}) {
       eth_getCode: ([a]) => (a.toLowerCase() === NOCODE ? '0x' : '0x6001'),
       eth_getTransactionReceipt: () => null,
       eth_getTransactionByHash: () => null,
+      // The pending-send guard reads the latest block first, then each count pinned to it.
+      eth_getBlockByNumber: () => ({ number: '0x10', timestamp: '0x5f5e100', baseFeePerGas: '0x5' }),
       eth_getTransactionCount: () => `0x${count.toString(16)}`,
       eth_call: ethCallHandler({ [TOKEN]: { iface: ERC20, fns: { balanceOf: () => [0n], allowance: () => [0n] } } }),
     }),

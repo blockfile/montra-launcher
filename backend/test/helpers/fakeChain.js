@@ -9,7 +9,8 @@
 // - `onSend(rec)` may throw any other refusal (an RpcError) before the transaction is taken.
 // A taken send gets a receipt at once, unless `onSend` returns { receipt: false } (then
 // land(hash) lands it later). The 'pending' nonce count moves when a send is taken, the
-// 'latest' one only when it lands, as on a real node.
+// 'latest' one only when it lands, as on a real node. A count pinned to a block number is what
+// had landed by that block, and a block this node does not have yet is an error, as on a node.
 const { Transaction, keccak256, getAddress, toQuantity } = require('ethers');
 const { RpcError } = require('../../src/rpc/client');
 const { ROUTER, ALL_ERRORS } = require('../../src/montra/abi');
@@ -23,6 +24,7 @@ function swapDeadline(tx) {
 function fakeChain({ now, baseFee = 500_000_000n, contracts = {}, onSend, extra = {} } = {}) {
   const nonces = new Map(); // checksummed address -> next nonce, counting taken sends ('pending')
   const mined = new Map(); // checksummed address -> next nonce, counting landed sends ('latest')
+  const landedAt = []; // { number, from, count }: from block `number` on, `from`'s latest count is `count`
   const byHash = new Map();
   const receipts = new Map();
   const sent = []; // every taken send: { at, hash, raw, tx, from }
@@ -33,13 +35,26 @@ function fakeChain({ now, baseFee = 500_000_000n, contracts = {}, onSend, extra 
     const rec = byHash.get(hash);
     number += 1;
     receipts.set(hash, { transactionHash: hash, status: '0x1', blockNumber: toQuantity(number), gasUsed: '0x5208', logs: [] });
-    if (rec) mined.set(rec.from, Math.max(mined.get(rec.from) || 0, rec.tx.nonce + 1));
+    if (rec) {
+      const count = Math.max(mined.get(rec.from) || 0, rec.tx.nonce + 1);
+      mined.set(rec.from, count);
+      landedAt.push({ number, from: rec.from, count });
+    }
+  };
+  const countAt = (who, tag) => {
+    const at = Number(BigInt(tag));
+    if (at > number) throw new RpcError({ code: -32000, message: `header not found (block ${tag})` });
+    return landedAt.reduce((c, l) => (l.from === who && l.number <= at ? Math.max(c, l.count) : c), 0);
   };
 
   const handlers = {
     eth_chainId: () => '0x1863d', // 99901
     eth_getBlockByNumber: () => ({ number: toQuantity(number), timestamp: toQuantity(ts()), baseFeePerGas: toQuantity(baseFee) }),
-    eth_getTransactionCount: ([a, tag]) => toQuantity((tag === 'pending' ? nonces : mined).get(getAddress(a)) || 0),
+    eth_getTransactionCount: ([a, tag]) => {
+      const who = getAddress(a);
+      if (typeof tag === 'string' && /^0x[0-9a-f]+$/i.test(tag)) return toQuantity(countAt(who, tag));
+      return toQuantity((tag === 'pending' ? nonces : mined).get(who) || 0);
+    },
     eth_getBalance: () => toQuantity(10n ** 21n),
     eth_estimateGas: () => toQuantity(60_000n),
     eth_getTransactionReceipt: ([h]) => receipts.get(h) || null,

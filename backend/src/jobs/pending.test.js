@@ -10,7 +10,8 @@ const B = '0x00000000000000000000000000000000000000b2';
 // An array is consumed one per call (the last repeats); anything else is a constant.
 const seq = (v) => { let i = 0; return () => { const x = Array.isArray(v) ? v[Math.min(i, v.length - 1)] : v; i += 1; return x; }; };
 
-function setup({ steps, receipt = null, tx = null, count = 0, readError = false, t = { now: 1000 }, blockTime = 1_000_000 }) {
+// pinnedError: a count pinned to a block number fails (the node lacks that block); 'latest' still answers.
+function setup({ steps, receipt = null, tx = null, count = 0, readError = false, pinnedError = false, t = { now: 1000 }, blockTime = 1_000_000 }) {
   const job = { id: 'old', steps };
   const rc = seq(receipt);
   const ct = seq(count);
@@ -18,7 +19,10 @@ function setup({ steps, receipt = null, tx = null, count = 0, readError = false,
   const ctx = {
     now: () => t.now,
     read: fakeRpc({
-      eth_getTransactionCount: () => `0x${ct().toString(16)}`,
+      eth_getTransactionCount: ([, tag]) => {
+        if (pinnedError && /^0x/.test(tag)) throw new Error('header not found');
+        return `0x${ct().toString(16)}`;
+      },
       eth_getTransactionReceipt: () => { if (readError) throw new Error('rpc down'); return rc(); },
       eth_getTransactionByHash: seq(tx),
       eth_getBlockByNumber: () => ({ number: '0x10', timestamp: `0x${bt().toString(16)}`, baseFeePerGas: '0x5' }),
@@ -115,7 +119,7 @@ async function tradeStep(over = {}, { deadline = D, nonce = 5 } = {}) {
   return { status: 'sent', raw, hash: keccak256(raw), nonce, kind: 'trade', from: TRADER.address, deadline, ...over };
 }
 
-test('I2: a trade past its deadline with no receipt is expired on a second check 15 s later, then stops blocking', async () => {
+test('I2: a trade past its deadline, its nonce unused at that block and no receipt, is retired on a second check 15 s later, then stops blocking', async () => {
   const step = await tradeStep();
   // The nonce rule alone would block for ever: the count never passes the stuck nonce.
   const { ctx, job, t } = setup({ steps: { 'sell:w1': step }, count: 5, blockTime: D + 1 });
@@ -125,8 +129,9 @@ test('I2: a trade past its deadline with no receipt is expired on a second check
   await assert.rejects(assertNoPendingSends(ctx, 'u', [TRADER.address]), blocked);
   t.now += 1;
   await assertNoPendingSends(ctx, 'u', [TRADER.address]);
-  // Expired, not dropped: its job may re-quote it, since these bytes can only revert.
-  assert.equal(job.steps['sell:w1'].status, 'expired');
+  // Dropped, not expired: retired on behalf of a new job, which may be the replacement trade, so
+  // its own job never re-quotes it (terminal, as for a transfer).
+  assert.equal(job.steps['sell:w1'].status, 'dropped');
   assert.equal(job.steps['sell:w1'].hash, step.hash);
 });
 
@@ -167,11 +172,53 @@ test('I2: the deadline must be the one the signed bytes carry, for a trade step 
   }
 });
 
-test('I2: the block time is read after the nonce count and before the receipt', async () => {
+test('the guard reads the latest block first, then each count pinned to that block, then the receipt and the tx by hash', async () => {
   const step = await tradeStep();
-  const { ctx } = setup({ steps: { 'sell:w1': step }, count: 5, blockTime: D + 1 });
+  const { ctx } = setup({ steps: { x: sent({ from: TRADER.address, nonce: 9 }), 'sell:w1': step }, count: 5, blockTime: D + 1 });
   await assert.rejects(assertNoPendingSends(ctx, 'u', [TRADER.address]), blocked);
-  assert.deepEqual(ctx.read.calls.map((c) => c.method), ['eth_getTransactionCount', 'eth_getBlockByNumber', 'eth_getTransactionReceipt', 'eth_getTransactionByHash']);
+  assert.deepEqual(ctx.read.calls.map((c) => c.method), [
+    'eth_getBlockByNumber',
+    'eth_getTransactionCount', 'eth_getTransactionReceipt', 'eth_getTransactionByHash',
+    'eth_getTransactionCount', 'eth_getTransactionReceipt', 'eth_getTransactionByHash',
+  ]);
+  assert.deepEqual(ctx.read.calls[0].params, ['latest', false]);
+  // Pinned to the block read first ('0x10' in setup), never 'latest'.
+  for (const c of ctx.read.calls.filter((x) => x.method === 'eth_getTransactionCount')) assert.deepEqual(c.params, [TRADER.address, '0x10']);
+});
+
+test('a trade past its deadline whose pinned count cannot be read is never retired: 409, nothing stamped', async () => {
+  const step = await tradeStep();
+  const { ctx, job, t } = setup({ steps: { 'sell:w1': step }, count: 5, blockTime: D + 100, pinnedError: true });
+  for (let i = 0; i < 2; i += 1) {
+    await assert.rejects(assertNoPendingSends(ctx, 'u', [TRADER.address]), (e) => blocked(e) && /could not verify earlier sends/.test(e.message));
+    t.now += DROP_CONFIRM_MS;
+  }
+  assert.equal(job.steps['sell:w1'].status, 'sent');
+  assert.equal(job.steps['sell:w1'].deadSeenAt, undefined);
+});
+
+test('a trade past its deadline whose nonce was used by that block, and whose receipt shows, is never retired', async () => {
+  const step = await tradeStep();
+  const { ctx, job, t } = setup({ steps: { 'sell:w1': step }, count: 6, blockTime: D + 100, receipt: [null, { status: '0x1', blockNumber: '0x1' }] });
+  await assert.rejects(assertNoPendingSends(ctx, 'u', [TRADER.address]), blocked);
+  t.now += DROP_CONFIRM_MS;
+  await assert.rejects(assertNoPendingSends(ctx, 'u', [TRADER.address]), (e) => blocked(e) && /not been recorded/.test(e.message));
+  assert.equal(job.steps['sell:w1'].status, 'sent');
+  assert.equal(job.steps['sell:w1'].deadSeenAt, undefined);
+});
+
+test('a trade whose recorded nonce or sender is not the one its bytes carry is never dead by its deadline', async () => {
+  const other = new Wallet(`0x${'33'.repeat(32)}`).address;
+  // The bytes are at nonce 5 from TRADER. A record at nonce 6, or from another account.
+  const cases = [await tradeStep({ nonce: 6 }), await tradeStep({ from: other })];
+  for (const step of cases) {
+    const { ctx, job, t } = setup({ steps: { 'sell:w1': step }, count: 5, blockTime: D + 100 });
+    await assert.rejects(assertNoPendingSends(ctx, 'u', [step.from]), blocked);
+    t.now += 60_000;
+    await assert.rejects(assertNoPendingSends(ctx, 'u', [step.from]), blocked);
+    assert.equal(job.steps['sell:w1'].status, 'sent', JSON.stringify({ nonce: step.nonce, from: step.from }));
+    assert.equal(job.steps['sell:w1'].deadSeenAt, undefined);
+  }
 });
 
 test('I2: a replaced nonce on a trade is still dropped (terminal), not expired', async () => {
@@ -181,4 +228,52 @@ test('I2: a replaced nonce on a trade is still dropped (terminal), not expired',
   t.now += DROP_CONFIRM_MS;
   await assertNoPendingSends(ctx, 'u', [TRADER.address]);
   assert.equal(job.steps['sell:w1'].status, 'dropped');
+});
+
+// ---- expiredOnResend: Montra's Expired answer to a resend is dead only if the nonce was unused.
+const { expiredOnResend } = require('./pending');
+const { SendError } = require('../send/sender');
+
+function resendSetup({ step, count = 5, receipt = null, tx = null, pinnedError = false }) {
+  const job = { id: 'j', steps: { 'sell:w1': step } };
+  const handle = { get: () => job, update: (m) => { m(job); return job; } };
+  const ctx = {
+    now: () => 1234,
+    read: fakeRpc({
+      eth_getBlockByNumber: () => ({ number: '0x10', timestamp: `0x${(D - 50).toString(16)}`, baseFeePerGas: '0x5' }),
+      eth_getTransactionCount: ([, tag]) => { if (pinnedError && /^0x/.test(tag)) throw new Error('header not found'); return `0x${count.toString(16)}`; },
+      eth_getTransactionReceipt: () => receipt,
+      eth_getTransactionByHash: () => tx,
+    }),
+  };
+  return { ctx, handle, job };
+}
+const expiredErr = () => new SendError('refused: Expired', { action: 'revert', code: 'revert', revert: { name: 'Expired' }, maybeSent: true });
+
+test('expiredOnResend: an Expired answer with the pinned count above the nonce is not dead; the step is left as it was', async () => {
+  const step = await tradeStep();
+  const { ctx, handle, job } = resendSetup({ step, count: 6 });
+  assert.equal(await expiredOnResend(ctx, handle, 'sell:w1', step, expiredErr()), false);
+  assert.equal(job.steps['sell:w1'].status, 'sent');
+});
+
+test('expiredOnResend: dead only with the nonce unused at the latest block (read first), no receipt and no tx by hash', async () => {
+  const step = await tradeStep();
+  const { ctx, handle, job } = resendSetup({ step, count: 5 });
+  assert.equal(await expiredOnResend(ctx, handle, 'sell:w1', step, expiredErr()), true);
+  assert.equal(job.steps['sell:w1'].status, 'expired');
+  assert.deepEqual(ctx.read.calls.map((c) => c.method), ['eth_getBlockByNumber', 'eth_getTransactionCount', 'eth_getTransactionReceipt', 'eth_getTransactionByHash']);
+  assert.deepEqual(ctx.read.calls[1].params, [TRADER.address, '0x10']);
+  for (const extra of [{ receipt: { status: '0x1', blockNumber: '0x1' } }, { tx: { hash: step.hash } }]) {
+    const s = resendSetup({ step: await tradeStep(), count: 5, ...extra });
+    assert.equal(await expiredOnResend(s.ctx, s.handle, 'sell:w1', s.job.steps['sell:w1'], expiredErr()), false);
+    assert.equal(s.job.steps['sell:w1'].status, 'sent');
+  }
+});
+
+test('expiredOnResend: a pinned count that cannot be read is not dead (fail closed)', async () => {
+  const step = await tradeStep();
+  const { ctx, handle, job } = resendSetup({ step, count: 5, pinnedError: true });
+  assert.equal(await expiredOnResend(ctx, handle, 'sell:w1', step, expiredErr()), false);
+  assert.equal(job.steps['sell:w1'].status, 'sent');
 });

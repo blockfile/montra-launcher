@@ -80,4 +80,21 @@ async function runStep(ctx, handle, key, { wallet, tx, kind = 'trade', priority 
 
 function clearStep(handle, key) { handle.update((job) => { delete job.steps[key]; }); }
 
-module.exports = { stepPersist, stepDone, pendingSteps, isPending, runStep, clearStep };
+const succeeded = (r) => r.status === '0x1' || r.status === 1 || r.status === 1n || r.status === '1';
+
+// The chain's word on a step's recorded hash, recorded on the step: 'mined' (never traded again),
+// 'reverted' (its nonce is spent and it can never land), or null when there is no receipt.
+async function recordLanded(ctx, handle, key) {
+  const s = handle.get().steps[key];
+  if (!s || !s.hash) return null;
+  const receipt = await ctx.read.call('eth_getTransactionReceipt', [s.hash]);
+  if (!receipt) return null;
+  const status = succeeded(receipt) ? 'mined' : 'reverted';
+  handle.update((j) => {
+    const cur = j.steps[key];
+    if (cur && cur.hash === s.hash) { cur.status = status; cur.blockNumber = Number(BigInt(receipt.blockNumber ?? 0)); }
+  });
+  return status;
+}
+
+module.exports = { stepPersist, stepDone, pendingSteps, isPending, runStep, clearStep, recordLanded };

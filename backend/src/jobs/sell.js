@@ -6,7 +6,7 @@ const { MaxUint256 } = require('ethers');
 const { ERC20 } = require('../montra/abi');
 const { callView, latestBlock } = require('../montra/call');
 const T = require('../montra/trade');
-const { runStep, clearStep } = require('./steps');
+const { runStep, clearStep, recordLanded } = require('./steps');
 const { expireDeadTrades, expiredOnResend } = require('./pending');
 
 const SELL_DEADLINE_S = 20;
@@ -16,23 +16,7 @@ const RETRY_REVERTS = new Set(['TooLittleReceived', 'Expired']);
 // last ones reach Montra after their 20 s deadline. 'sent' is stored once Montra took the bytes,
 // right after the slot, so the next sell signs at most about one slot (3.1 s) before its own.
 const OPENS = new Set(['sent', 'mined', 'reverted']);
-const succeeded = (r) => r.status === '0x1' || r.status === 1 || r.status === 1n || r.status === '1';
 const mayBePosted = (s) => Boolean(s && (s.status === 'mined' || ((s.status === 'signed' || s.status === 'sent') && s.raw)));
-
-// The chain's word on a recorded hash: 'mined' (recorded as such), 'reverted' (its nonce is spent
-// and it can never land), or null when there is no receipt.
-async function recordLanded(ctx, handle, key) {
-  const s = handle.get().steps[key];
-  if (!s || !s.hash) return null;
-  const receipt = await ctx.read.call('eth_getTransactionReceipt', [s.hash]);
-  if (!receipt) return null;
-  const status = succeeded(receipt) ? 'mined' : 'reverted';
-  handle.update((j) => {
-    const cur = j.steps[key];
-    if (cur && cur.hash === s.hash) { cur.status = status; cur.blockNumber = Number(BigInt(receipt.blockNumber ?? 0)); }
-  });
-  return status;
-}
 
 async function runSell(ctx, handle, { keystore }) {
   const { token, walletIds, pct, recipient, slippageBps } = handle.get().data;

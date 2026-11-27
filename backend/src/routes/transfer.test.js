@@ -45,7 +45,7 @@ function makeCtx({ dryRun = true, clock = () => 1_000_000_000_000, receipt = nul
     jobs,
     runner: createRunner({ store: jobs, now: clock }),
     montra: { addresses: async () => ({ router: '0x00000000000000000000000000000000000000d1' }) },
-    read: fakeRpc({ eth_getBalance: () => '0x0', eth_getBlockByNumber: () => ({ baseFeePerGas: '0x5' }), eth_getTransactionReceipt: () => receipt, eth_getTransactionByHash: () => null, eth_getTransactionCount: () => `0x${count.toString(16)}` }),
+    read: fakeRpc({ eth_getBalance: () => '0x0', eth_getBlockByNumber: () => ({ number: '0x10', timestamp: '0x5f5e100', baseFeePerGas: '0x5' }), eth_getTransactionReceipt: () => receipt, eth_getTransactionByHash: () => null, eth_getTransactionCount: () => `0x${count.toString(16)}` }),
     sender: {
       send: async (o) => {
         sends.push({ from: o.wallet.address, to: o.tx.to });

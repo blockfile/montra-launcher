@@ -12,7 +12,7 @@ const L = require('../montra/launch');
 const T = require('../montra/trade');
 const { waitForWindowEnd } = require('../montra/antisnipe');
 const { feeFields } = require('../send/fees');
-const { runStep, clearStep } = require('./steps');
+const { runStep, clearStep, recordLanded } = require('./steps');
 const { sendsClosedReason, expireDeadTrades, expiredOnResend } = require('./pending');
 const { pctOfSupply, capFirstBuyTokens } = require('../../../shared/supplyShare');
 const { formatUnits } = require('../../../shared/units');
@@ -419,20 +419,6 @@ async function withRetries(ctx, fn) {
       await ctx.sleep(1000);
     }
   }
-}
-
-// A receipt for the step's recorded hash is the chain's word: record it, so nothing re-buys.
-async function recordLanded(ctx, handle, key) {
-  const s = handle.get().steps[key];
-  if (!s || !s.hash) return null;
-  const receipt = await ctx.read.call('eth_getTransactionReceipt', [s.hash]);
-  if (!receipt) return null;
-  const status = succeeded(receipt) ? 'mined' : 'reverted';
-  handle.update((j) => {
-    const cur = j.steps[key];
-    if (cur && cur.hash === s.hash) { cur.status = status; cur.blockNumber = Number(BigInt(receipt.blockNumber ?? 0)); }
-  });
-  return status;
 }
 
 // `entered()` lets the next wallet's buy start: called on this buy's first 'signed' record, on a

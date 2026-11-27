@@ -1,8 +1,8 @@
 'use strict';
-const { Transaction, keccak256 } = require('ethers');
+const { Transaction, keccak256, toQuantity } = require('ethers');
 const { ROUTER } = require('../montra/abi');
 const { latestBlock } = require('../montra/call');
-const { pendingSteps, isPending } = require('./steps');
+const { pendingSteps, isPending, recordLanded } = require('./steps');
 
 const DROP_CONFIRM_MS = 15_000;
 const conflict = (message) => Object.assign(new Error(message), { status: 409 });
@@ -27,20 +27,36 @@ async function assertSendsOpen(ctx) {
 /**
  * The on-chain deadline (block time, seconds) of a trade step's signed bytes, or null.
  * A swapExactIn reverts Expired once block.timestamp is past its deadline (docs 1507), and a
- * later block never has an earlier time, so once the latest block is past it those bytes can
- * only revert. That verdict is only ever drawn from the bytes themselves: the step must be a
- * trade, its hash must be its raw's, the raw must decode as swapExactIn, and the deadline the
- * job recorded must be the one the bytes carry. Anything else is null (never dead this way).
+ * later block never has an earlier time. That verdict is only ever drawn from the bytes
+ * themselves: the step must be a trade, its hash must be its raw's, the raw must decode as
+ * swapExactIn, and the deadline, nonce and sender the job recorded must be the ones the bytes
+ * carry. Anything else is null (never dead this way).
  */
 function tradeDeadline(step) {
   if (!step || step.kind !== 'trade' || !Number.isSafeInteger(step.deadline) || typeof step.raw !== 'string') return null;
   try {
     if (keccak256(step.raw) !== step.hash) return null;
-    const signed = ROUTER.decodeFunctionData('swapExactIn', Transaction.from(step.raw).data)[0].deadline;
+    const tx = Transaction.from(step.raw);
+    if (tx.nonce !== step.nonce || !tx.from || tx.from.toLowerCase() !== String(step.from).toLowerCase()) return null;
+    const signed = ROUTER.decodeFunctionData('swapExactIn', tx.data)[0].deadline;
     return BigInt(step.deadline) === BigInt(signed) ? step.deadline : null;
   } catch {
     return null;
   }
+}
+
+/**
+ * True when the step's nonce was still unused at `block`: the account's transaction count read
+ * pinned to that block number is at most the nonce. Once that block is past a trade's deadline,
+ * the nonce being free there means the trade did not land by then and can only revert later.
+ * A count above the nonce means nonce N was used, by these bytes or another send: never dead
+ * by deadline. A step with no account or nonce is never free; a read error throws (the caller
+ * treats it as "not dead").
+ */
+async function nonceUnusedAt(ctx, step, block) {
+  if (!step || !step.from || !Number.isSafeInteger(step.nonce)) return false;
+  const count = BigInt(await ctx.read.call('eth_getTransactionCount', [step.from, toQuantity(block.number)]));
+  return count <= BigInt(step.nonce);
 }
 
 /**
@@ -49,12 +65,16 @@ function tradeDeadline(step) {
  * A job that failed on 'unconfirmed' is no longer running, so the runner lock
  * does not cover it, and balances cannot see a transfer still in the inbox.
  *
+ * The latest block B is read FIRST, once. Each account's count is then read pinned to B's
+ * number, before the step's receipt: anything that lands after B shows up as a receipt below.
  * "Dead" = neither a receipt nor a transaction-by-hash exists, and either
- * - the account nonce (read FIRST) is above the step's nonce: another send took it
- *   ('dropped', terminal for its job: a later job may have replaced it); or
- * - the step is a trade and the latest block (read before the receipt, like the count) is
- *   past the deadline its bytes carry: they can only revert ('expired', which its job
- *   re-quotes and re-signs; an expired trade cannot land).
+ * - the count at B is above the step's nonce: another send took it; or
+ * - the step is a trade, B is past the deadline its bytes carry, and the count at B is at most
+ *   its nonce: the nonce was still unused at a block already past the deadline, so those bytes
+ *   can only revert. (A count above the nonce is never dead this way: the first rule applies.)
+ * Either way the step is retired as 'dropped', on behalf of the new job: terminal for its own
+ * job, since the new job may be its replacement (a replacement sell, say), so the old job's
+ * Resume never trades it again. A trade job's own Resume re-quotes instead (expireDeadTrades).
  * Reads come from several nodes and can lag, so one dead verdict never drops: it stamps
  * deadSeenAt and blocks. Only a second dead verdict at least DROP_CONFIRM_MS later drops
  * the step. Any other verdict clears the stamp. Any read error blocks (fail closed).
@@ -64,22 +84,23 @@ async function assertNoPendingSends(ctx, user, accounts) {
   const now = ctx.now();
   const writes = []; // { jobId, key, hash, apply(step) }
   const blockers = [];
-  let blockTime = null; // the latest block's time, read once, before the first trade's receipt
+  let block = null; // the latest block, read once, before the first count
   try {
     for (const job of ctx.jobs.list(user, { limit: Infinity })) {
       for (const { key, hash, nonce } of pendingSteps(job)) {
         const step = job.steps[key];
         if (!wanted.has(String(step.from || '').toLowerCase())) continue;
-        // Count first: anything that lands after this read shows up as a receipt below.
-        const count = BigInt(await ctx.read.call('eth_getTransactionCount', [step.from, 'latest']));
-        // The block time likewise: a trade landing after this read lands at a later time.
+        if (block === null) block = await latestBlock(ctx.read);
+        // Pinned to B, not 'latest': a trade that lands after B lands at a later time, and shows
+        // up as a receipt below.
+        const count = BigInt(await ctx.read.call('eth_getTransactionCount', [step.from, toQuantity(block.number)]));
         const deadline = tradeDeadline(step);
-        if (deadline !== null && blockTime === null) blockTime = (await latestBlock(ctx.read)).timestamp;
         const receipt = await ctx.read.call('eth_getTransactionReceipt', [hash]);
         const known = await ctx.read.call('eth_getTransactionByHash', [hash]);
         const unseen = !receipt && !known;
-        const replaced = unseen && count > BigInt(nonce);
-        const expired = unseen && deadline !== null && blockTime > deadline;
+        const used = count > BigInt(nonce);
+        const replaced = unseen && used;
+        const expired = unseen && !used && deadline !== null && block.timestamp > deadline;
         const write = (apply) => writes.push({ jobId: job.id, key, hash, apply });
         if (!replaced && !expired) {
           const when = deadline !== null ? ` It is a trade with deadline ${deadline} (block time): once the chain is past it with no receipt, it can only revert and this check clears it.` : '';
@@ -89,7 +110,7 @@ async function assertNoPendingSends(ctx, user, accounts) {
           write((s) => { s.deadSeenAt = now; });
           blockers.push(`Checking an earlier send of job ${job.id} (tx ${hash}); try again in 15 s.`);
         } else if (now - step.deadSeenAt >= DROP_CONFIRM_MS) {
-          write((s) => { if (replaced) s.status = 'dropped'; else { s.status = 'expired'; s.expiredAt = now; } });
+          write((s) => { s.status = 'dropped'; });
         } else {
           blockers.push(`Checking an earlier send of job ${job.id} (tx ${hash}); try again in 15 s.`);
         }
@@ -115,25 +136,36 @@ function markExpired(ctx, handle, key, hash) {
 }
 
 /**
- * For a trade job: of the steps under `keys` left signed/sent, mark 'expired' each one whose
- * bytes are past their deadline (tradeDeadline) with no receipt and no transaction by hash, on
- * one check and again on a second DROP_CONFIRM_MS later (the guard's two-phase rule, with the
- * job waiting instead of the operator). The block time is read before each receipt. A read
- * error means "not dead". Returns the keys marked; the job then re-quotes and re-signs them.
+ * For a trade job's own Resume: of the steps under `keys` left signed/sent, mark 'expired' each
+ * one that is dead by its deadline, on one check and again on a second DROP_CONFIRM_MS later (the
+ * guard's two-phase rule, with the job waiting instead of the operator). Each check reads the
+ * latest block B first. A step is dead when B is past the deadline its bytes carry
+ * (tradeDeadline), its account's count pinned to B is at most its nonce (nonceUnusedAt), and it
+ * has no receipt and no transaction by hash. A count above the nonce means the nonce was used:
+ * never expired; its receipt, if visible, is recorded (recordLanded), and otherwise the step is
+ * left pending. A read error means "not dead". Returns the keys marked; the job then re-quotes
+ * and re-signs them.
  */
 async function expireDeadTrades(ctx, handle, keys) {
   async function deadNow() {
     const out = [];
-    const steps = handle.get().steps;
-    let blockTime = null;
+    let block = null;
     for (const key of keys) {
-      const s = steps[key];
+      const s = handle.get().steps[key];
       if (!isPending(s)) continue;
       const deadline = tradeDeadline(s);
       if (deadline === null) continue;
       try {
-        if (blockTime === null) blockTime = (await latestBlock(ctx.read)).timestamp;
-        if (!(blockTime > deadline)) continue;
+        if (block === null) block = await latestBlock(ctx.read);
+        if (!(block.timestamp > deadline)) continue;
+        if (!(await nonceUnusedAt(ctx, s, block))) {
+          // Nonce N was used by block B: by these bytes (landed, the receipt not visible yet on
+          // this node) or by another send. Never re-signed from here.
+          if (!(await recordLanded(ctx, handle, key))) {
+            handle.log(`${key}: the nonce ${s.nonce} of tx ${s.hash} was used by block ${block.number}, but no receipt is visible yet; it is not re-signed. Resume again once the receipt shows.`);
+          }
+          continue;
+        }
         if (await ctx.read.call('eth_getTransactionReceipt', [s.hash])) continue;
         if (await ctx.read.call('eth_getTransactionByHash', [s.hash])) continue;
       } catch {
@@ -158,16 +190,23 @@ async function expireDeadTrades(ctx, handle, keys) {
 
 /**
  * True, after marking the step 'expired', when `err` is Montra's Expired answer to a resend of
- * the step's bytes and their hash has no receipt. Montra refuses a used or in-flight nonce
- * before it runs a send (docs 2162, 2230, 2232), so an Expired run means these exact bytes were
- * run past their deadline with their nonce still free: they can only revert. False otherwise
- * (the step is left as it was, pending).
+ * the step's bytes, their nonce was still unused at the latest block (read first, the count
+ * pinned to it: nonceUnusedAt), and their hash has no receipt and no transaction. Montra refuses
+ * a used or in-flight nonce before it runs a send (docs 2162, 2230, 2232), so an Expired run
+ * means these exact bytes were run past their deadline with their nonce still free: they can
+ * only revert. A read node that shows the nonce used overrules that. False otherwise, and on
+ * any read error (the step is left as it was, pending).
  */
 async function expiredOnResend(ctx, handle, key, step, err) {
   if (!err || err.name !== 'SendError' || !err.revert || err.revert.name !== 'Expired' || !step || !step.hash) return false;
-  let receipt;
-  try { receipt = await ctx.read.call('eth_getTransactionReceipt', [step.hash]); } catch { return false; }
-  if (receipt) return false;
+  try {
+    const block = await latestBlock(ctx.read);
+    if (!(await nonceUnusedAt(ctx, step, block))) return false;
+    if (await ctx.read.call('eth_getTransactionReceipt', [step.hash])) return false;
+    if (await ctx.read.call('eth_getTransactionByHash', [step.hash])) return false;
+  } catch {
+    return false;
+  }
   markExpired(ctx, handle, key, step.hash);
   const now = handle.get().steps[key];
   return Boolean(now && now.status === 'expired' && now.hash === step.hash);

@@ -132,6 +132,9 @@ async function launchSetup(o = {}) {
     eth_getCode: ([a], next) => (chain.launchedAt !== null && getAddress(a) === fx.launchToken ? '0x6080' : next()),
     eth_getTransactionReceipt: ([h]) => receipts[h] || null,
     eth_getTransactionByHash: () => null,
+    // An account's count at a block. The stub sender's nonces count every send, not one
+    // account's, so a buy's nonce reads as unused unless a test says otherwise (o.countAt).
+    eth_getTransactionCount: (params, next) => (params[1] === 'pending' ? next() : o.countAt ? o.countAt(params) : '0x0'),
     eth_getBlockByNumber: ([tag]) => {
       if (tag !== 'latest' && o.blockByNumberFails) throw new RpcError({ code: -32000, message: 'header not found' });
       // A lagging read node: after the pool became visible, some 'latest' answers are an old block.
@@ -1028,4 +1031,17 @@ test('I2: an Expired answer to a resent buy whose hash has a receipt is never re
   s.fx.onResend = (r) => { s.receipts[r.hash] = ok(99); throw refusal('Expired', { hash: r.hash, maybeSent: true }); };
   await s.run().catch(() => {});
   assert.equal(s.of('trade', W1).length, 1, 'no second buy');
+});
+
+test('an Expired answer to a resent buy while the read node shows its nonce used is never re-bought', async () => {
+  const s = await launchSetup({ fail: unconfirmedW1, countAt: () => '0x9' });
+  await assert.rejects(s.run(), /1 of 2 wallets/);
+  const old = s.job().steps['buy:w1'];
+  s.fx.fail = null;
+  s.fx.onResend = (r) => { throw refusal('Expired', { hash: r.hash, maybeSent: true }); };
+  await assert.rejects(s.run(), /1 of 1 wallets/);
+  assert.equal(s.resends.length, 1);
+  assert.equal(s.of('trade', W1).length, 1, 'no second buy');
+  assert.equal(s.job().steps['buy:w1'].hash, old.hash);
+  assert.notEqual(s.job().steps['buy:w1'].status, 'expired');
 });

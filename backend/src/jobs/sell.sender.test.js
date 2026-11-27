@@ -66,7 +66,7 @@ function realSetup({ ids = IDS, onSend, steps = {} } = {}) {
   };
   const ctx = { read: chain.rpc, sender, scheduler, now: clock.now, sleep: clock.sleep, montra: { addresses: async () => ({ router: ROUTER_ADDR, lens: LENS_ADDR }) } };
   const keystore = { devWallet: () => ({ id: 'dev', address: DEV.address }), signer: (id) => BY_ID[id] };
-  return { clock, chain, quotes, handle, job: () => handle.get(), run: () => clock.run(runSell(ctx, handle, { keystore })) };
+  return { clock, chain, quotes, handle, ctx, store, job: () => handle.get(), run: () => clock.run(runSell(ctx, handle, { keystore })) };
 }
 
 const sellOf = (rec) => ROUTER.parseTransaction({ data: rec.tx.data }).args[0];
@@ -191,4 +191,120 @@ test('I2: a sell past its deadline whose receipt shows up on the second check is
   assert.equal(sellsTo(s).length, 0);
   assert.equal(s.job().steps['sell:w1'].status, 'mined');
   assert.equal(s.job().steps['sell:w1'].hash, old.hash);
+});
+
+// ---- A dead verdict needs the nonce unused at a block already past the deadline (pinned count).
+const { assertNoPendingSends } = require('./pending');
+const { toQuantity } = require('ethers');
+
+// Every status the step takes, in order, through the job's own updates.
+function traceStatus(s, key) {
+  const seen = [];
+  const update = s.handle.update;
+  s.handle.update = (m) => { const j = update(m); seen.push(j.steps[key] && j.steps[key].status); return j; };
+  return seen;
+}
+// The chain takes and lands `old` now, before its deadline, as it would have in the earlier run.
+async function landNow(s, old) {
+  await s.chain.rpc.call('eth_sendRawTransaction', [old.raw]);
+  assert.ok(s.chain.receipts.get(old.hash), 'the old sell landed');
+}
+// A lagging or still-indexing read node: no receipt for `hash` while hidden() is true.
+function hideReceipt(s, hash, hidden) {
+  const base = s.chain.handlers.eth_getTransactionReceipt;
+  s.chain.handlers.eth_getTransactionReceipt = (params) => (params[0] === hash && hidden() ? null : base(params));
+}
+const pinnedCounts = (s) => s.chain.rpc.calls.filter((c) => c.method === 'eth_getTransactionCount' && /^0x/.test(c.params[1]));
+
+test('a sell that landed at its nonce, with every receipt and tx-by-hash read null past its deadline, is never expired or sold again', async () => {
+  const old = await oldSell(START_S + 10, { nonce: 0 });
+  const s = realSetup({ ids: ['w1'], steps: { 'sell:w1': old } });
+  await landNow(s, old);
+  let hidden = true;
+  hideReceipt(s, old.hash, () => hidden);
+  s.clock.advance(60_000); // the chain is now past the old deadline
+  const seen = traceStatus(s, 'sell:w1');
+  const taken = s.chain.sent.length;
+  await assert.rejects(s.run(), /1 of 1 sells failed/);
+  assert.equal(s.chain.sent.length, taken, 'no second sell was posted');
+  assert.ok(pinnedCounts(s).length >= 1, 'the nonce was read pinned to a block');
+  assert.equal(seen.includes('expired'), false, `statuses: ${seen.join(', ')}`);
+  let step = s.job().steps['sell:w1'];
+  assert.equal(step.hash, old.hash);
+  assert.equal(step.status, 'sent', 'left pending: the guard\'s nonce rule, or the receipt, settles it');
+  // The read node catches up: the next Resume records the sell that landed, and still sells nothing.
+  hidden = false;
+  await s.run();
+  step = s.job().steps['sell:w1'];
+  assert.equal(step.status, 'mined');
+  assert.equal(step.hash, old.hash);
+  assert.equal(s.chain.sent.length, taken);
+});
+
+test('a truly dead sell (past its deadline, nonce unused at that block, no receipt): two pinned checks 15 s apart, expired, re-quoted and sold once', async () => {
+  const old = await oldSell(START_S - 100);
+  const s = realSetup({ ids: ['w1'], steps: { 'sell:w1': old } });
+  const seen = traceStatus(s, 'sell:w1');
+  await s.run();
+  assert.ok(seen.includes('expired'), `statuses: ${seen.join(', ')}`);
+  assert.equal(s.quotes.length, 1, 're-quoted once');
+  assert.equal(sellsTo(s).length, 1, 'sold once');
+  assert.equal(s.chain.attempts.some((a) => a.raw === old.raw), false);
+  // Each check: the latest block first, then the count pinned to that block's number.
+  const calls = s.chain.rpc.calls;
+  const pins = calls.map((c, i) => ({ c, i })).filter(({ c }) => c.method === 'eth_getTransactionCount' && /^0x/.test(c.params[1]));
+  assert.equal(pins.length, 2, 'one pinned count per check');
+  for (const { c, i } of pins) {
+    const block = calls.slice(0, i).reverse().find((x) => x.method === 'eth_getBlockByNumber');
+    assert.ok(block, 'a block was read before the count');
+    assert.equal(c.params[0], WALLETS[0].address);
+  }
+  assert.ok(s.job().log.some((l) => /expired/i.test(l.message)));
+  assert.equal(s.job().steps['sell:w1'].status, 'mined');
+});
+
+test('a pinned count the read node cannot answer (it lacks the block) is no dead verdict: nothing is re-signed', async () => {
+  const old = await oldSell(START_S - 100);
+  const s = realSetup({ ids: ['w1'], steps: { 'sell:w1': old } });
+  // The block comes from a node ahead of the one that answers the count.
+  const base = s.chain.handlers.eth_getBlockByNumber;
+  s.chain.handlers.eth_getBlockByNumber = (params) => ({ ...base(params), number: toQuantity(0x100000) });
+  const seen = traceStatus(s, 'sell:w1');
+  await assert.rejects(s.run(), /1 of 1 sells failed/);
+  assert.equal(sellsTo(s).length, 0, 'no sell was posted');
+  assert.equal(seen.includes('expired'), false, `statuses: ${seen.join(', ')}`);
+  assert.ok(pinnedCounts(s).length >= 1);
+  assert.equal(s.job().steps['sell:w1'].hash, old.hash);
+  assert.equal(s.job().steps['sell:w1'].status, 'sent');
+});
+
+test('Montra answering Expired to a resend while the read node shows its nonce used: not dead, nothing re-signed', async () => {
+  const old = await oldSell(START_S + 100);
+  const expired = new RpcError({ code: 3, message: 'execution reverted', data: ALL_ERRORS.encodeErrorResult('Expired', [BigInt(old.deadline)]) });
+  const s = realSetup({ ids: ['w1'], steps: { 'sell:w1': old }, onSend: (rec) => { if (rec.raw === old.raw) throw expired; } });
+  const base = s.chain.handlers.eth_getTransactionCount;
+  s.chain.handlers.eth_getTransactionCount = (params) => (/^0x/.test(params[1]) ? '0x1' : base(params));
+  const seen = traceStatus(s, 'sell:w1');
+  await assert.rejects(s.run(), /1 of 1 sells failed/);
+  assert.equal(sellsTo(s).length, 0, 'no second sell');
+  assert.deepEqual(s.chain.attempts.map((a) => a.raw === old.raw), [true], 'only the old bytes were tried');
+  assert.equal(seen.includes('expired'), false);
+  assert.equal(s.job().steps['sell:w1'].hash, old.hash);
+});
+
+test('a sell the guard retires for a new job is dropped, and resuming its old job signs nothing for it', async () => {
+  const old = await oldSell(START_S - 100);
+  const s = realSetup({ ids: ['w1'], steps: { 'sell:w1': old } });
+  const ctx = { ...s.ctx, jobs: s.store };
+  await assert.rejects(assertNoPendingSends(ctx, 'u', [WALLETS[0].address]), (e) => e.status === 409 && /Checking an earlier send/.test(e.message));
+  s.clock.advance(DROP_CONFIRM_MS);
+  await assertNoPendingSends(ctx, 'u', [WALLETS[0].address]);
+  assert.equal(s.job().steps['sell:w1'].status, 'dropped');
+  // A replacement sell would run now. Later, Resume on the old job:
+  await s.run();
+  assert.equal(s.quotes.length, 0, 'not re-quoted');
+  assert.deepEqual(s.chain.attempts, [], 'nothing signed or sent for it');
+  assert.equal(s.job().steps['sell:w1'].status, 'dropped');
+  assert.equal(s.job().steps['sell:w1'].hash, old.hash);
+  assert.deepEqual(s.job().data.result.map((r) => r.status), ['dropped']);
 });
