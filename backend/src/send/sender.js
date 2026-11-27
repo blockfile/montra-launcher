@@ -135,7 +135,9 @@ function createSender({ rpc, feeRpc = rpc, scheduler, receipts, nonces, chainId 
           // Timeout or network failure: it may have been broadcast.
           r = { action: 'reconcile', code: 'maybe-sent', message: 'The send did not answer; checking whether it landed before resending.' };
         }
-        if (r.action === 'reconcile') maybeSent = true;
+        // Anything that is not a recognised Montra refusal or a decoded revert (HTTP 5xx,
+        // an error with no data) says nothing about whether the send was posted.
+        if (r.action === 'reconcile' || r.action === 'unknown') maybeSent = true;
       }
       // Outside the try: a receipt-wait failure is not a send refusal.
       if (!r) return finish({ address, hash, raw, nonce, persist });

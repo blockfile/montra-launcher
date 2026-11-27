@@ -144,3 +144,20 @@ test('runStep on a refused step sends fresh', async () => {
   await runStep(ctx, { get: () => job, update: (m) => m(job) }, 'k', { wallet: { address: '0xa' }, tx: {}, kind: 'transfer' });
   assert.deepEqual(calls, ['send']);
 });
+
+test('unknown, exhausted and never-resend failures leave the step pending, never refused', async () => {
+  for (const action of ['unknown', 'exhausted', 'never-resend']) {
+    const ctx = { sender: { send: async (o) => { await o.persist({ status: 'signed', raw: '0xr', hash: '0xh', nonce: 3 }); throw sendErr({ action, maybeSent: false }); } } };
+    const job = { steps: {} };
+    await assert.rejects(runStep(ctx, { get: () => job, update: (m) => m(job) }, 'k', { wallet: { address: '0xa' }, tx: {}, kind: 'transfer' }));
+    assert.equal(job.steps.k.status, 'signed', action);
+    assert.ok(job.steps.k.raw, action);
+  }
+});
+
+test('an unknown failure from the real sender path leaves the step pending (maybeSent true)', async () => {
+  const ctx = { sender: { send: async (o) => { await o.persist({ status: 'signed', raw: '0xr', hash: '0xh', nonce: 3 }); throw sendErr({ action: 'unknown', maybeSent: true }); } } };
+  const job = { steps: {} };
+  await assert.rejects(runStep(ctx, { get: () => job, update: (m) => m(job) }, 'k', { wallet: { address: '0xa' }, tx: {}, kind: 'transfer' }));
+  assert.equal(job.steps.k.status, 'signed');
+});

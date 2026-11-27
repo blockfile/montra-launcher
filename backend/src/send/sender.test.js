@@ -360,6 +360,16 @@ test('resend sends the identical bytes, or just waits if it already has a receip
 test('maybeSent is false for a first send refused before posting (gas-low), and for exhausted waits', async () => {
   const { sender, wallet } = setup({ sendHandler: () => { throw refuse({ montra: 'gas-low' }); } });
   await assert.rejects(sender.send({ wallet, tx: { to: TO, gasLimit: 21000n } }), (e) => e instanceof SendError && e.action === 'permanent' && e.maybeSent === false);
+  // Exhausted: every attempt answered "busy" (a clean refusal, nothing posted).
+  const busy = setup({ sendHandler: () => { throw refuse({ montra: 'busy', retryAfter: 1 }); } });
+  await assert.rejects(busy.sender.send({ wallet: busy.wallet, tx: { to: TO, gasLimit: 21000n } }), (e) => e instanceof SendError && e.action === 'exhausted' && e.maybeSent === false);
+});
+
+test('an unrecognised failure (HTTP 504, HTTP 502, -32603 with no data) may have been posted: maybeSent true', async () => {
+  for (const err of [new RpcError({ code: 504, message: 'HTTP 504' }), new RpcError({ code: 502, message: 'HTTP 502' }), new RpcError({ code: -32603, message: 'internal error' })]) {
+    const { sender, wallet } = setup({ sendHandler: () => { throw err; } });
+    await assert.rejects(sender.send({ wallet, tx: { to: TO, gasLimit: 21000n } }), (e) => e instanceof SendError && e.action === 'unknown' && e.maybeSent === true, String(err.code));
+  }
 });
 
 test('maybeSent is true for every resend refusal', async () => {
