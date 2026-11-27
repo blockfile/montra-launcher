@@ -4048,6 +4048,16 @@ const { publicJob } = require('./jobView');
 const DAY_MS = 24 * 60 * 60 * 1000;
 const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
 
+// A job planned or run in one mode never resumes in the other. A dry-run
+// job resumed live would act on a plan that was only ever a preview.
+// Export it from routes/jobView.js and use it in EVERY resume route
+// (fund, sweep, launch, sell) and in POST /launch.
+function assertSameMode(ctx, job) {
+  if (Boolean(job.data && job.data.dryRun) !== Boolean(ctx.config.dryRun)) {
+    throw Object.assign(new Error(`This job was created with DRY_RUN=${Boolean(job.data && job.data.dryRun)}; the server now runs DRY_RUN=${ctx.config.dryRun}. Start a new one.`), { status: 409 });
+  }
+}
+
 async function quoteDecimals(ctx, quote) {
   if (getAddress(quote) === HYPE) return 18;
   const [d] = await callView(ctx.read, { to: quote, iface: ERC20, fn: 'decimals' });
@@ -4090,6 +4100,7 @@ module.exports = function transferRoutes(ctx) {
   r.post('/transfer/fund/:id/resume', requireApiKey, (req, res, next) => {
     try {
       const job = jobFor(req, 'fund');
+      assertSameMode(ctx, job);
       const ks = keystoreFor(req.user.id);
       const started = start(req, job, [ks.devWallet().address, ...job.data.targets.map((t) => t.address)], (h) => runFund(ctx, h, { keystore: ks }));
       res.json({ job: publicJob(started) });
@@ -4198,7 +4209,7 @@ The value check reads the fee once to decide whether to skip. The sender reads i
 - `tokens` = `[token, quote]`, filtered to present non-HYPE addresses;
 - accounts = the wallets' addresses.
 
-Add `GET`, `stop` and `resume` as for fund. Add route tests: 401 without the key, 400 for an unknown wallet, and 200 starting a job.
+Add `GET`, `stop` and `resume` as for fund; resume calls `assertSameMode(ctx, job)` first. Add route tests: 401 without the key, 400 for an unknown wallet, 200 starting a job, and 409 resuming a dry-run sweep job on a live server.
 
 - [ ] **Step 4: Run the tests to verify they pass**
 
@@ -4614,10 +4625,12 @@ In `routes/launch.js`:
   - `requireApiKey`;
   - `confirm === true` is required (400 otherwise);
   - the job must exist, be of type `launch` with status `planned`, and be younger than 30 minutes (409 otherwise);
+  - `assertSameMode(ctx, job)`, from `routes/jobView.js`: a plan made in dry run never launches live (409);
   - accounts = dev + every buy wallet;
   - `ctx.runner.start({ …, run: (h) => runLaunch(ctx, h, { keystore, history: historyFor(req.user.id) }) })`.
 - **`GET /launch/:id`** → `publicJob`.
-- **`POST /launch/:id/resume`:** only for `stopped | failed | needs-reconcile` launch jobs.
+- **`POST /launch/:id/resume`:** only for `stopped | failed | needs-reconcile` launch jobs, and only after `assertSameMode(ctx, job)`.
+- **Sender `'unconfirmed'`:** when the sender throws `SendError` with `action: 'unconfirmed'` (the transaction may still land), the job fails with a message saying so, and Resume reconciles through `resend()`.
 - **`GET /launches`** → `historyFor(req.user.id).list()`.
 
 Add route tests:
@@ -4731,7 +4744,8 @@ module.exports = { runSell };
 `clearStep` followed by re-seeding `amountIn` leaves the step with no `status`, so `runStep` sends fresh. Keep that order. Write `routes/sell.js` on the fund routes' pattern:
 - validate `token` (an address with code, and `tokenView` succeeds), `walletIds` (the user's dev or bundle wallets), `pct` (an integer 1-100), `recipient` and `slippageBps`;
 - accounts = the selling wallets;
-- add route tests: 401, 400 for a bad pct or an unknown wallet, and 200 starting a job.
+- resume calls `assertSameMode(ctx, job)` first;
+- add route tests: 401, 400 for a bad pct or an unknown wallet, 200 starting a job, and 409 resuming a dry-run job on a live server.
 
 - [ ] **Step 3: Run the tests to verify they pass**
 
