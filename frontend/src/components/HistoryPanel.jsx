@@ -1,6 +1,11 @@
 import Section from './Section.jsx';
+import { showUnits } from '../lib/amounts.js';
 
-/** One line per launch: when, the token, the amounts, how many buys filled. */
+/**
+ * One line per launch. Amounts are recorded as raw base-unit strings and the record carries only the
+ * quote symbol, not its decimals, so they are shown at 18 (right for HYPE and the 18-decimal quotes).
+ * No filled count: history is written at launch time, before any buy, so it would always read 0/0.
+ */
 export default function HistoryPanel({ entries, explorer = '' }) {
   if (!entries.length) {
     return (
@@ -14,8 +19,6 @@ export default function HistoryPanel({ entries, explorer = '' }) {
     <Section title="History">
       <div className="history">
         {entries.map((e, i) => {
-          const buys = e.buys || [];
-          const filled = buys.filter((b) => b.status === 'confirmed').length;
           const label = (e.params && e.params.symbol) || e.token;
           return (
             <div key={`${e.at}-${i}`}>
@@ -34,8 +37,8 @@ export default function HistoryPanel({ entries, explorer = '' }) {
                   </a>
                 </>
               ) : null}{' '}
-              · first buy {e.firstBuyAmount ?? 0} + wallets {e.walletBuyTotal ?? 0} {e.quoteSymbol || 'HYPE'} · {filled}/
-              {buys.length} filled
+              · first buy {showUnits(e.firstBuyAmount ?? '0', 18)} + wallets {showUnits(e.walletBuyTotal ?? '0', 18)}{' '}
+              {e.quoteSymbol || 'HYPE'}
               {e.dryRun ? ' · DRY RUN' : ''}
             </div>
           );

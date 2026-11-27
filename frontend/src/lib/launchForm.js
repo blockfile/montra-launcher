@@ -86,3 +86,8 @@ export function outcome(status, { running = false, dryRun = false } = {}) {
   if (status === 'signed' && dryRun) return { label: 'signed (dry run)', tone: 'wait' };
   return { label: status, tone: TONE[status] || 'none' };
 }
+
+/** True while no edit has happened since the request began: a late answer for an old form is dropped. */
+export function isCurrentRequest(captured, current) {
+  return captured === current;
+}

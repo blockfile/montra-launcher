@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { rowOptions, formErrors, preflightBody, windowLabel, splitEvenly, slippageToBps, routeSummary, outcome } from './launchForm.js';
+import { rowOptions, formErrors, preflightBody, windowLabel, splitEvenly, slippageToBps, routeSummary, outcome, isCurrentRequest } from './launchForm.js';
 
 const HYPE = '0x0000000000000000000000000000000000000000';
 const MENU = { rows: [
@@ -82,4 +82,9 @@ test('outcome words a buy or sell status and warns on unconfirmed', () => {
   assert.deepEqual(outcome(undefined), { label: '—', tone: 'none' });
   assert.deepEqual(outcome(undefined, { running: true }), { label: 'pending', tone: 'wait' });
   assert.equal(outcome('signed', { dryRun: true }).label, 'signed (dry run)');
+});
+
+test('isCurrentRequest rejects a response whose counter has moved on', () => {
+  assert.equal(isCurrentRequest(3, 3), true);
+  assert.equal(isCurrentRequest(3, 4), false);
 });

@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import units from '../../../shared/units.js';
 import * as api from '../api.js';
 import Step from './Step.jsx';
@@ -9,7 +9,7 @@ import LogoField from './LogoField.jsx';
 import FeeRouteField, { defaultFeeRoute, feeRouteBody } from './FeeRouteField.jsx';
 import PreflightPlan from './PreflightPlan.jsx';
 import { showUnits } from '../lib/amounts.js';
-import { formErrors, preflightBody, rowOptions, routeSummary, slippageToBps, splitEvenly, windowLabel } from '../lib/launchForm.js';
+import { formErrors, isCurrentRequest, preflightBody, rowOptions, routeSummary, slippageToBps, splitEvenly, windowLabel } from '../lib/launchForm.js';
 
 const { parseUnits } = units;
 
@@ -70,7 +70,11 @@ export default function LaunchForm({ step, menu, quote, quotes, setQuote, wallet
   const tierPct = opts.tiers.includes(form.tierPct) ? form.tierPct : (opts.tiers[0] ?? null);
   const windowSec = opts.windows.includes(form.windowSec) ? form.windowSec : opts.windows.includes(0) ? 0 : (opts.windows[0] ?? 0);
 
+  // Bumped by every edit and quote change; a Preflight answer for an older form is dropped.
+  const version = useRef(0);
+
   const edit = (patch) => {
+    version.current += 1;
     setForm((f) => ({ ...f, ...patch }));
     setPlanned(null);
     setArmed(false);
@@ -81,6 +85,7 @@ export default function LaunchForm({ step, menu, quote, quotes, setQuote, wallet
   const [seenQuote, setSeenQuote] = useState(quote.address);
   if (seenQuote !== quote.address) {
     setSeenQuote(quote.address);
+    version.current += 1;
     setForm((f) => ({ ...f, firstBuy: '', buys: {} }));
     setPlanned(null);
     setArmed(false);
@@ -120,10 +125,12 @@ export default function LaunchForm({ step, menu, quote, quotes, setQuote, wallet
     setBusy('preflight');
     setConflict('');
     setArmed(false);
+    const captured = version.current;
     try {
       const out = await api.preflight(preflightBody(body, wallets));
-      setPlanned(out);
+      if (isCurrentRequest(captured, version.current)) setPlanned(out);
     } catch (err) {
+      if (!isCurrentRequest(captured, version.current)) return;
       // A 422 carries the whole plan: show its predictions and every error. Anything
       // else (a 401, a network failure) is only the message, which preflight does not toast.
       if (err.plan) setPlanned({ planId: null, plan: err.plan });
@@ -149,7 +156,11 @@ export default function LaunchForm({ step, menu, quote, quotes, setQuote, wallet
     } catch (err) {
       // A 409 means an earlier send may still land, the plan is stale, or the run
       // mode changed. The server's sentence stays on the page.
-      if (err.status === 409) setConflict(err.message);
+      if (err.status === 409) {
+        setConflict(err.message);
+        setPlanned(null);
+        setArmed(false);
+      }
     } finally {
       setBusy('');
     }
@@ -412,7 +423,7 @@ export default function LaunchForm({ step, menu, quote, quotes, setQuote, wallet
       <Modal
         open={confirm && Boolean(plan)}
         danger={live}
-        title={live ? 'LIVE LAUNCH: this spends real funds.' : `Dry run launch of ${form.symbol}`}
+        title={live ? 'LIVE LAUNCH: this spends real funds.' : `Dry run launch of ${(plan && plan.params && plan.params.symbol) || ''}`}
         confirmLabel={live ? 'LAUNCH + BUY' : 'Launch (dry run)'}
         question={live ? 'A launch cannot be undone. Proceed?' : 'Proceed?'}
         onConfirm={fire}
@@ -428,10 +439,10 @@ export default function LaunchForm({ step, menu, quote, quotes, setQuote, wallet
             <div className="modal-facts">
               <Fact label="Dry run">{dryRun ? 'ON' : 'OFF'}</Fact>
               <Fact label="Token">
-                {form.name} ({form.symbol})
+                {plan.params && plan.params.name} ({plan.params && plan.params.symbol})
               </Fact>
               <Fact label="Row">
-                {plan.quote ? plan.quote.symbol : quote.symbol} · {plan.row ? `${plan.row.tierPct}%` : '—'} · window{' '}
+                {plan.quote.symbol} · {plan.row ? `${plan.row.tierPct}%` : '—'} · window{' '}
                 {windowLabel(plan.window ? plan.window.seconds : 0)}
               </Fact>
               <Fact label="Fee route">
@@ -440,7 +451,7 @@ export default function LaunchForm({ step, menu, quote, quotes, setQuote, wallet
               </Fact>
               <Fact label="First buy">
                 {plan.firstBuy && plan.firstBuy.amountIn !== '0'
-                  ? `${showUnits(plan.firstBuy.amountIn, quote.decimals)} ${quote.symbol}`
+                  ? `${showUnits(plan.firstBuy.amountIn, plan.quote.decimals)} ${plan.quote.symbol}`
                   : 'none'}
               </Fact>
               <Fact label="Wallet buys">
