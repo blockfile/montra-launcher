@@ -41,3 +41,13 @@ test('fundRows keeps a quote-only row and ignores wallets with no entry', () => 
 test('fundTotals in base units', () => {
   assert.deepEqual(fundTotals([{ hype: '0.1', quote: '2' }, { hype: '0.2', quote: '' }], 6), { hype: 3n * 10n ** 17n, quote: 2_000_000n });
 });
+
+test('fundRows with erc20 false drops a row that only has a quote amount', () => {
+  const entries = { a: { hype: '', quote: '5' }, b: { hype: '0.1', quote: '5' } };
+  assert.deepEqual(fundRows([{ id: 'a' }, { id: 'b' }], entries, { erc20: false }), [{ walletId: 'b', hype: '0.1', quote: '' }]);
+});
+
+test('fundRows with erc20 true keeps a quote-only row', () => {
+  const entries = { a: { hype: '', quote: '5' } };
+  assert.deepEqual(fundRows([{ id: 'a' }], entries, { erc20: true }), [{ walletId: 'a', hype: '', quote: '5' }]);
+});

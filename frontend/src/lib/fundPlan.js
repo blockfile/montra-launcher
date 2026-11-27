@@ -19,12 +19,16 @@ export function splitEvenly(totalText, count, decimals) {
   return parts.map((p) => formatUnits(p, decimals, decimals));
 }
 
-/** The fund body's `targets`: one per wallet with a HYPE or quote amount to send. */
-export function fundRows(wallets, entries) {
+/**
+ * The fund body's `targets`: one per wallet with a HYPE or quote amount to send.
+ * With `erc20: false` the quote field is dropped BEFORE the filter, so a stale
+ * quote amount cannot keep an otherwise empty row in the run. Omitted, the quote is kept.
+ */
+export function fundRows(wallets, entries, { erc20 = true } = {}) {
   return wallets
     .map((w) => {
       const e = (entries && entries[w.id]) || {};
-      return { walletId: w.id, hype: e.hype || '', quote: e.quote || '' };
+      return { walletId: w.id, hype: e.hype || '', quote: erc20 ? e.quote || '' : '' };
     })
     .filter((r) => isSet(r.hype) || isSet(r.quote));
 }

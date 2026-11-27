@@ -73,11 +73,22 @@ export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, r
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [job && job.status]);
 
+  // An amount typed for one quote token must never silently mean another.
+  const quoteAddr = quote ? quote.address : '';
+  useEffect(() => {
+    setEntries((prev) => {
+      const next = {};
+      for (const [id, e] of Object.entries(prev)) next[id] = { ...e, quote: '' };
+      return next;
+    });
+    setQuoteTotal('');
+  }, [quoteAddr]);
+
   const setEntry = (id, patch) => setEntries((prev) => ({ ...prev, [id]: { ...(prev[id] || {}), ...patch } }));
 
   // Never a thrown error in render: a half-typed amount shows as a message instead.
   const plan = useMemo(() => {
-    const targets = fundRows(wallets, entries).map((t) => (erc20 ? t : { ...t, quote: '' }));
+    const targets = fundRows(wallets, entries, { erc20 });
     try {
       const totals = fundTotals(targets, decimals);
       // Top up sends the difference only, so the dev wallet needs just that.
