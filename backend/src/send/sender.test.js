@@ -22,10 +22,17 @@ function setup({ sendHandler, receipt = { status: '0x1' }, dryRun = false, count
     eth_getTransactionReceipt: ([h]) => (lookup ? lookup(h) : { transactionHash: h, ...receipt }),
   });
   const sl = scheduler || { acquire: async () => {} };
-  const rc = receipts || { wait: async (h) => ({ transactionHash: h, ...receipt }) };
+  const rc = receipts || {
+    wait: async (h) => {
+      const r = lookup ? lookup(h) : { transactionHash: h, ...receipt };
+      if (!r) throw new Error(`no receipt for ${h} after waiting`);
+      return r;
+    },
+  };
   const sleep = async (ms) => { sleeps.push(ms); return c.sleep(ms); };
-  const sender = createSender({ rpc, scheduler: sl, receipts: rc, nonces: createNonces({ rpc }), dryRun, sleep });
-  return { sender, sent, sleeps, rpc, clock: c, wallet: new Wallet(KEY) };
+  const nonces = createNonces({ rpc });
+  const sender = createSender({ rpc, scheduler: sl, receipts: rc, nonces, dryRun, sleep });
+  return { sender, sent, sleeps, rpc, nonces, clock: c, wallet: new Wallet(KEY) };
 }
 
 const refuse = (data, code = -32005) => new RpcError({ code, data });
@@ -61,8 +68,13 @@ test('dry run returns right after signing: no scheduler slot, no send, signed pe
   const out = await sender.send({ wallet, tx: { to: TO, gasLimit: 21000n }, persist: async (r) => records.push(r) });
   assert.equal(slots, 0);
   assert.equal(rpc.calls.filter((c) => c.method === 'eth_sendRawTransaction').length, 0);
-  assert.deepEqual(records.map((r) => r.status), ['signed']);
-  assert.equal(out.raw, records[0].raw);
+  assert.equal(records.length, 1);
+  assert.equal(records[0].status, 'signed');
+  assert.equal(records[0].dryRun, true);
+  assert.equal(records[0].hash, out.hash);
+  assert.equal(records[0].nonce, out.nonce);
+  assert.ok(!('raw' in records[0]), 'a dry-run record must not hold broadcastable bytes');
+  assert.ok(out.raw);
 });
 
 test('a wait refusal resends the identical bytes after retryAfter', async () => {
@@ -117,7 +129,8 @@ test('a timeout may have broadcast: the receipt is checked and the tx is not res
 });
 
 test('a timeout with no receipt resends the identical bytes', async () => {
-  const { sender, sent, wallet } = setup({ lookup: () => null, sendHandler: (raw, n) => { if (n === 1) throw new Error('timeout'); return keccak256(raw); } });
+  const s = setup({ lookup: () => (s.sent.length >= 2 ? { status: '0x1' } : null), sendHandler: (raw, n) => { if (n === 1) throw new Error('timeout'); return keccak256(raw); } });
+  const { sender, sent, wallet } = s;
   const out = await sender.send({ wallet, tx: { to: TO, gasLimit: 21000n } });
   assert.equal(sent.length, 2);
   assert.equal(sent[0], sent[1]);
@@ -126,7 +139,8 @@ test('a timeout with no receipt resends the identical bytes', async () => {
 
 test('a timeout uses the reconcile callback when given, and absent means resend', async () => {
   let asked = 0;
-  const { sender, sent, wallet } = setup({ sendHandler: (raw, n) => { if (n === 1) throw new Error('timeout'); return keccak256(raw); } });
+  const s = setup({ lookup: () => (s.sent.length >= 2 ? { status: '0x1' } : null), sendHandler: (raw, n) => { if (n === 1) throw new Error('timeout'); return keccak256(raw); } });
+  const { sender, sent, wallet } = s;
   await sender.send({ wallet, tx: { to: TO, gasLimit: 21000n }, reconcile: async () => { asked += 1; return 'absent'; } });
   assert.equal(asked, 1);
   assert.equal(sent.length, 2);
@@ -134,21 +148,129 @@ test('a timeout uses the reconcile callback when given, and absent means resend'
 });
 
 test('nonce-low after a maybe-sent timeout finds the earlier tx landed and does not re-sign', async () => {
-  let lookups = 0;
-  const { sender, sent, wallet } = setup({
-    lookup: (h) => { lookups += 1; return lookups === 1 ? null : { transactionHash: h, status: '0x1' }; },
+  const s = setup({
+    lookup: (h) => (s.sent.length >= 2 ? { transactionHash: h, status: '0x1' } : null),
     sendHandler: (raw, n) => { if (n === 1) throw new Error('timeout'); throw refuse({ montra: 'nonce-low', next: 1 }); },
   });
-  const out = await sender.send({ wallet, tx: { to: TO, gasLimit: 21000n } });
-  assert.equal(sent.length, 2);
-  assert.equal(sent[0], sent[1]);
+  const out = await s.sender.send({ wallet: s.wallet, tx: { to: TO, gasLimit: 21000n } });
+  assert.equal(s.sent.length, 2);
+  assert.equal(s.sent[0], s.sent[1]);
   assert.equal(out.nonce, 0);
+  assert.equal(out.hash, keccak256(s.sent[0]));
   assert.ok(out.receipt);
+});
+
+test('P3: a lagging read node (null receipts) never leads to a second distinct transaction', async () => {
+  let reads = 0;
+  const s = setup({
+    lookup: (h) => { reads += 1; return reads <= 2 ? null : { transactionHash: h, status: '0x1' }; },
+    sendHandler: (raw, n) => { if (n === 1) throw new Error('timeout'); throw refuse({ montra: 'nonce-low', next: 1 }); },
+  });
+  const out = await s.sender.send({ wallet: s.wallet, tx: { to: TO, value: 5n, gasLimit: 21000n } });
+  assert.equal(new Set(s.sent).size, 1);
+  assert.equal(out.hash, keccak256(s.sent[0]));
+  assert.equal(out.nonce, 0);
+});
+
+test('P3b: nonce-low after a maybe-sent attempt with no receipt in the bounded wait is unconfirmed, never re-signed', async () => {
+  const s = setup({ lookup: () => null, sendHandler: (raw, n) => { if (n === 1) throw new Error('timeout'); throw refuse({ montra: 'nonce-low', next: 1 }); } });
+  await assert.rejects(s.sender.send({ wallet: s.wallet, tx: { to: TO, gasLimit: 21000n } }), (e) => e instanceof SendError && e.action === 'unconfirmed' && e.hash === keccak256(s.sent[0]) && e.nonce === 0);
+  assert.equal(new Set(s.sent).size, 1);
+});
+
+test('P9: reconcile says absent but a tried hash has a (reverted) receipt: finish on it, no re-sign', async () => {
+  const s = setup({
+    lookup: (h) => (s.sent.length >= 1 ? { transactionHash: h, status: '0x0' } : null),
+    sendHandler: (raw, n) => { if (n === 1) throw new Error('timeout'); throw refuse({ montra: 'nonce-low', next: 1 }); },
+  });
+  const records = [];
+  await assert.rejects(
+    s.sender.send({ wallet: s.wallet, tx: { to: TO, gasLimit: 21000n }, reconcile: async () => 'absent', persist: async (r) => records.push(r) }),
+    (e) => e.action === 'reverted' && e.hash === keccak256(s.sent[0]),
+  );
+  assert.equal(s.sent.length, 1);
+  assert.equal(records.at(-1).status, 'reverted');
+  assert.equal(records.at(-1).raw, s.sent[0]);
+});
+
+function waitAfter(n, ok = (h) => ({ transactionHash: h, status: '0x1' })) {
+  let calls = 0;
+  return { wait: async (h) => { calls += 1; if (calls <= n) throw new Error(`no receipt for ${h} after waiting`); return ok(h); } };
+}
+
+test('P1: nonce-pending after a maybe-sent attempt is on its way: the bounded wait finishes it', async () => {
+  const s = setup({
+    lookup: () => null,
+    receipts: waitAfter(1),
+    sendHandler: (raw, n) => { if (n === 1) throw new Error('timeout'); throw refuse({ montra: 'nonce-pending' }, -32000); },
+  });
+  const out = await s.sender.send({ wallet: s.wallet, tx: { to: TO, gasLimit: 21000n } });
+  assert.equal(s.sent.length, 2);
+  assert.equal(s.sent[0], s.sent[1]);
+  assert.equal(out.hash, keccak256(s.sent[0]));
+  assert.ok(out.receipt);
+});
+
+test('P1b: nonce-pending and no receipt in the bounded wait is unconfirmed with the hash, and the tracker moves on', async () => {
+  const s = setup({
+    lookup: () => null,
+    receipts: waitAfter(Infinity),
+    sendHandler: (raw, n) => { if (n === 1) throw new Error('timeout'); throw refuse({ montra: 'nonce-pending' }, -32000); },
+  });
+  await assert.rejects(s.sender.send({ wallet: s.wallet, tx: { to: TO, gasLimit: 21000n } }), (e) => e instanceof SendError && e.action === 'unconfirmed' && e.hash === keccak256(s.sent[0]));
+  assert.equal(await s.nonces.next(s.wallet.address), 1);
+});
+
+test('nonce-pending on a first send (not ours) is still never-resend', async () => {
+  const s = setup({ lookup: () => null, sendHandler: () => { throw refuse({ montra: 'nonce-pending' }, -32000); } });
+  await assert.rejects(s.sender.send({ wallet: s.wallet, tx: { to: TO, gasLimit: 21000n } }), (e) => e.action === 'never-resend');
+  assert.equal(s.sent.length, 1);
+});
+
+async function signedRaw(w) {
+  return w.signTransaction({ type: 2, chainId: 99901, nonce: 3, to: TO, gasLimit: 21000n, maxFeePerGas: 1n, maxPriorityFeePerGas: 0n, value: 0n });
+}
+
+test('P2: resend() hitting nonce-pending waits for the receipt and finishes', async () => {
+  const w = new Wallet(KEY);
+  const raw = await signedRaw(w);
+  const s = setup({ lookup: () => null, receipts: waitAfter(0), sendHandler: () => { throw refuse({ montra: 'nonce-pending' }, -32000); } });
+  const out = await s.sender.resend({ address: w.address, raw, hash: keccak256(raw), nonce: 3 });
+  assert.equal(s.sent.length, 1);
+  assert.equal(out.hash, keccak256(raw));
+  assert.ok(out.receipt);
+});
+
+test('P2b: resend() hitting nonce-pending with no receipt is unconfirmed', async () => {
+  const w = new Wallet(KEY);
+  const raw = await signedRaw(w);
+  const s = setup({ lookup: () => null, receipts: waitAfter(Infinity), sendHandler: () => { throw refuse({ montra: 'nonce-pending' }, -32000); } });
+  await assert.rejects(s.sender.resend({ address: w.address, raw, hash: keccak256(raw), nonce: 3 }), (e) => e.action === 'unconfirmed' && e.hash === keccak256(raw) && e.nonce === 3);
+});
+
+test('exhaustion after a maybe-sent attempt is unconfirmed, not exhausted', async () => {
+  const s = setup({ lookup: () => null, sendHandler: () => { throw new Error('timeout'); } });
+  await assert.rejects(s.sender.send({ wallet: s.wallet, tx: { to: TO, gasLimit: 21000n } }), (e) => e.action === 'unconfirmed' && !!e.hash);
+  assert.equal(s.sent.length, 8);
+});
+
+test('a receipt timeout inside finish is an unconfirmed SendError carrying the hash', async () => {
+  const s = setup({ receipts: waitAfter(Infinity) });
+  await assert.rejects(s.sender.send({ wallet: s.wallet, tx: { to: TO, gasLimit: 21000n } }), (e) => e instanceof SendError && e.action === 'unconfirmed' && e.hash === keccak256(s.sent[0]) && e.nonce === 0);
+  assert.equal(s.sent.length, 1);
+});
+
+test('persist sequence after a re-sign is signed, signed, sent, mined', async () => {
+  const s = setup({ sendHandler: (raw, n) => { if (n === 1) throw refuse({ montra: 'fee-low', need: '0x77359400' }); return keccak256(raw); } });
+  const records = [];
+  await s.sender.send({ wallet: s.wallet, tx: { to: TO, gasLimit: 21000n }, persist: async (r) => records.push(r) });
+  assert.deepEqual(records.map((r) => r.status), ['signed', 'signed', 'sent', 'mined']);
+  assert.notEqual(records[0].raw, records[1].raw);
 });
 
 test('a receipt-wait failure is not treated as a refusal and nothing is resent', async () => {
   const { sender, sent, wallet } = setup({ receipts: { wait: async () => { throw new Error('no receipt for 0x after waiting'); } } });
-  await assert.rejects(sender.send({ wallet, tx: { to: TO, gasLimit: 21000n } }), /no receipt/);
+  await assert.rejects(sender.send({ wallet, tx: { to: TO, gasLimit: 21000n } }), (e) => e.action === 'unconfirmed' && !!e.hash);
   assert.equal(sent.length, 1);
 });
 
@@ -192,9 +314,9 @@ test('tx may be a function of the fee fields (sweeps)', async () => {
 });
 
 test('resend sends the identical bytes, or just waits if it already has a receipt', async () => {
-  const a = setup({ lookup: () => null });
+  const a = setup({ lookup: () => (a.sent.length >= 1 ? { status: '0x1' } : null) });
   const first = await a.sender.send({ wallet: a.wallet, tx: { to: TO, gasLimit: 21000n } });
-  const b = setup({ lookup: () => null });
+  const b = setup({ lookup: () => (b.sent.length >= 1 ? { status: '0x1' } : null) });
   await b.sender.resend({ address: a.wallet.address, raw: first.raw, hash: first.hash, nonce: first.nonce });
   assert.deepEqual(b.sent, [first.raw]);
   const c = setup();

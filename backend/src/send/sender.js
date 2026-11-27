@@ -5,13 +5,14 @@ const { explainRefusal } = require('../montra/errors');
 const { RpcError } = require('../rpc/client');
 
 class SendError extends Error {
-  constructor(message, { action, code, revert, hash } = {}) {
+  constructor(message, { action, code, revert, hash, nonce } = {}) {
     super(message);
     this.name = 'SendError';
     this.action = action;
     this.code = code;
     this.revert = revert;
     this.hash = hash;
+    this.nonce = nonce;
   }
 }
 
@@ -22,7 +23,7 @@ const defaultSleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // send from an address waits for the previous one's receipt), every
 // transaction fully specified (type 2, tip 0), and the signed bytes persisted
 // before they go out so a restart can reconcile instead of guessing.
-function createSender({ rpc, feeRpc = rpc, scheduler, receipts, nonces, chainId = 99901, dryRun = true, sleep = defaultSleep, maxAttempts = 8 }) {
+function createSender({ rpc, feeRpc = rpc, scheduler, receipts, nonces, chainId = 99901, dryRun = true, sleep = defaultSleep, maxAttempts = 8, confirmWaitMs = 60_000 }) {
   const chains = new Map(); // lowercased address -> tail promise
 
   function serial(address, fn) {
@@ -50,9 +51,22 @@ function createSender({ rpc, feeRpc = rpc, scheduler, receipts, nonces, chainId 
     return { raw, hash: keccak256(raw) };
   }
 
+  function unconfirmed(address, { hash, nonce }, message) {
+    // The bytes may still land; keep the tracker past this nonce so the
+    // account's next intent does not collide. Montra answers nonce-blocked /
+    // nonce-high with `next` if the transaction was in fact dropped.
+    nonces.confirm(address, nonce);
+    return new SendError(message, { action: 'unconfirmed', hash, nonce });
+  }
+
   async function finish({ address, hash, raw, nonce, persist }) {
     await persist({ status: 'sent', raw, hash, nonce });
-    const receipt = await receipts.wait(hash);
+    let receipt;
+    try {
+      receipt = await receipts.wait(hash);
+    } catch (err) {
+      throw unconfirmed(address, { hash, nonce }, `No receipt yet for ${hash}: ${err && err.message}. It may still land; resume through resend.`);
+    }
     nonces.confirm(address, nonce);
     const ok = receipt.status === '0x1' || receipt.status === 1 || receipt.status === 1n;
     await persist({ status: ok ? 'mined' : 'reverted', raw, hash, nonce, receipt });
@@ -65,23 +79,35 @@ function createSender({ rpc, feeRpc = rpc, scheduler, receipts, nonces, chainId 
     return Number.isFinite(n) ? Math.min(120, Math.max(1, n)) : 5;
   };
 
-  async function broadcast({ address, raw, hash, nonce, kind, priority, persist, reconcile, resign }) {
-    // Every hash this call has put on the wire (or may have), with its nonce.
-    // A send that timed out may still have been broadcast, so before anything
-    // that signs different bytes we look for a receipt for any of them.
+  // `mine`: the bytes may already be ours on the wire (resume path).
+  async function broadcast({ address, raw, hash, nonce, kind, priority, persist, reconcile, resign, mine = false }) {
+    // Every attempt's bytes, by hash. A send that timed out may still have
+    // been broadcast, so before anything else we look for a receipt for any.
     const tried = new Map();
-    let maybeSent = false;
+    let maybeSent = mine; // once true, we never sign different bytes again
 
+    // Any receipt for a tried hash, success or revert, is ours. Receipts first,
+    // then the caller's reconcile.
     async function landed() {
-      if (reconcile && (await reconcile()) !== 'landed') return null;
-      for (const [h, n] of tried) {
-        if (await rpc.call('eth_getTransactionReceipt', [h])) return { hash: h, nonce: n };
+      for (const [h, t] of tried) {
+        if (await rpc.call('eth_getTransactionReceipt', [h])) return { hash: h, raw: t.raw, nonce: t.nonce };
       }
-      return reconcile ? { hash, nonce } : null;
+      if (reconcile && (await reconcile()) === 'landed') return { hash, raw, nonce };
+      return null;
+    }
+
+    // Bounded wait for any tried hash (the inbox takes up to minutes).
+    async function confirmWait() {
+      const waits = [...tried].map(([h, t]) => receipts.wait(h, { timeoutMs: confirmWaitMs }).then(() => ({ hash: h, raw: t.raw, nonce: t.nonce })));
+      try { return await Promise.any(waits); } catch { return null; }
+    }
+
+    async function settled() {
+      return (await landed()) || (await confirmWait());
     }
 
     for (let attempt = 0; attempt < maxAttempts; attempt++) {
-      tried.set(hash, nonce);
+      tried.set(hash, { raw, nonce });
       let r = null;
       // The slot is taken immediately before the send, once per attempt.
       await scheduler.acquire(kind, priority);
@@ -103,20 +129,28 @@ function createSender({ rpc, feeRpc = rpc, scheduler, receipts, nonces, chainId 
           await sleep(clampWaitSec(r.retryAfterSec) * 1000);
           continue;
         case 'reconcile': {
-          const found = await landed();
-          if (found) return finish({ address, raw, persist, ...found });
-          await sleep(2000);
-          continue;
+          const found = await settled();
+          if (found) return finish({ address, persist, ...found });
+          continue; // nothing after the bounded wait: resend the identical bytes
+        }
+        case 'never-resend': {
+          if (!maybeSent) throw new SendError(r.message, { action: r.action, code: r.code, hash });
+          // A transaction at this nonce is pending, and it is probably ours.
+          const found = await settled();
+          if (found) return finish({ address, persist, ...found });
+          throw unconfirmed(address, { hash, nonce }, 'Montra reports a transaction pending at this nonce but no receipt appeared in time; it may still land.');
         }
         case 'use-next':
         case 'resign-next':
         case 'raise-fee': {
           if (!resign) throw new SendError(r.message, { action: r.action, code: r.code, hash });
           if (maybeSent) {
-            // The earlier maybe-sent bytes may be what the node now sees as
-            // nonce-low; never sign a second copy of a transaction that landed.
-            const found = await landed();
-            if (found) return finish({ address, raw, persist, ...found });
+            // Never sign different bytes after a maybe-sent attempt on one
+            // negative read: the earlier bytes may be what the node now calls
+            // nonce-low. Wait for them instead.
+            const found = await settled();
+            if (found) return finish({ address, persist, ...found });
+            throw unconfirmed(address, { hash, nonce }, 'An earlier send may have landed and no receipt appeared in time; not signing a second transaction.');
           }
           ({ raw, hash, nonce } = await resign(r));
           await persist({ status: 'signed', raw, hash, nonce });
@@ -126,6 +160,7 @@ function createSender({ rpc, feeRpc = rpc, scheduler, receipts, nonces, chainId 
           throw new SendError(r.message, { action: r.action, code: r.code, revert: r.revert, hash });
       }
     }
+    if (maybeSent) throw unconfirmed(address, { hash, nonce }, `Gave up after ${maxAttempts} attempts; the transaction may still land.`);
     throw new SendError(`Gave up after ${maxAttempts} attempts.`, { action: 'exhausted', hash });
   }
 
@@ -135,8 +170,12 @@ function createSender({ rpc, feeRpc = rpc, scheduler, receipts, nonces, chainId 
       let fees = await feeFields(feeRpc, chainId);
       let nonce = await nonces.next(address);
       let { raw, hash } = await sign(wallet, tx, fees, nonce);
+      if (dryRun) {
+        // No raw in the record: a resume must never broadcast previewed bytes.
+        await persist({ status: 'signed', hash, nonce, dryRun: true });
+        return { dryRun: true, hash, nonce, raw };
+      }
       await persist({ status: 'signed', raw, hash, nonce });
-      if (dryRun) return { dryRun: true, hash, nonce, raw };
       const resign = async (r) => {
         if (r.action === 'raise-fee') fees = raiseTo(fees, r.need);
         else { nonce = r.next; nonces.set(address, nonce); fees = await feeFields(feeRpc, chainId); }
@@ -154,7 +193,7 @@ function createSender({ rpc, feeRpc = rpc, scheduler, receipts, nonces, chainId 
       if (dryRun) return { dryRun: true, hash, nonce, raw };
       const existing = await rpc.call('eth_getTransactionReceipt', [hash]);
       if (existing) return finish({ address, hash, raw, nonce, persist });
-      return broadcast({ address, raw, hash, nonce, kind, priority, persist, reconcile });
+      return broadcast({ address, raw, hash, nonce, kind, priority, persist, reconcile, mine: true });
     });
   }
 
