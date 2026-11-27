@@ -4439,6 +4439,7 @@ git commit -m "feat(launch): preflight plan (live reads, predictions, first-buy 
 **Files:**
 - Create: `backend/src/jobs/launch.js`, `backend/src/jobs/launch.test.js`
 - Modify: `backend/src/routes/launch.js` (`POST /launch`, `GET /launch/:id`, `POST /launch/:id/resume`, `GET /launches`), `backend/src/routes/launch.test.js`
+- Modify: `backend/src/send/sender.js` and `sender.test.js`. **Step 0, test-first:** every `SendError` thrown after an attempt *may have been sent* (the sender's internal `maybeSent` is true, which includes every `resend()`) carries `maybeSent: true`. Every other `SendError` carries `maybeSent: false`. Add one test for each case. The job retry guards below depend on this flag: a buy or sell is re-quoted and re-signed **only** when `err.maybeSent === false` **and** the step's recorded hash has no receipt.
 
 **Interfaces:**
 - Consumes:
@@ -4471,7 +4472,8 @@ git commit -m "feat(launch): preflight plan (live reads, predictions, first-buy 
 // 3. the receipt's token != predicted -> job fails loudly ("launched token differs from the prediction") and no buy is sent.
 // 4. window row: waitForWindowEnd is awaited before the first buy (fake the block timestamps), windowRemaining updated.
 // 5. a buy refused with TooLittleReceived is re-quoted once at latest and re-sent; a second refusal marks that wallet 'failed'
-//    and the other wallets still buy.
+//    and the other wallets still buy. A refusal with err.maybeSent === true is NEVER re-quoted (the wallet fails), and
+//    neither is one whose recorded step hash already has a receipt ("already landed; not buying twice").
 // 6. resume after a crash with the 'launch' step 'sent' (raw present): resend is used, NOT a new launch;
 //    the reconcile callback reports 'landed' when eth_getCode(predicted token) != '0x'.
 // 7. dry run (ctx.config.dryRun = true, sender returns { dryRun: true }): one launch signed, no buys attempted,
@@ -4602,7 +4604,9 @@ async function buyOne(ctx, handle, { keystore, plan, view, b, minOut, deadline }
   try {
     await runStep(ctx, handle, key, { wallet, kind: 'trade', priority: 0, tx: build(minOut) });
   } catch (err) {
-    if (!err.revert || !['TooLittleReceived', 'Expired'].includes(err.revert.name)) throw err;
+    if (!err.revert || !['TooLittleReceived', 'Expired'].includes(err.revert.name) || err.maybeSent) throw err;
+    const prior = handle.get().steps[key];
+    if (prior && prior.hash && (await ctx.read.call('eth_getTransactionReceipt', [prior.hash]))) throw new Error(`The earlier buy for wallet ${b.walletId} already landed; not buying twice.`);
     clearStep(handle, key);
     const fresh = await T.quoteExactIn(ctx.read, plan.addresses.router, { key: view.key, zeroForOne: T.buyDirection(view.quoteIsCurrency0), amountIn: BigInt(b.amountIn) });
     const block = await latestBlock(ctx.read);
@@ -4680,6 +4684,7 @@ git commit -m "feat(launch): launch job with change check, reconcile-by-code, wi
 // 5. zero balance -> wallet 'skipped', nothing sent.
 // 6. deadline = latest block timestamp + 20; minOut = quote * (10000 - slippageBps) / 10000.
 // 7. TooLittleReceived once -> re-quoted and re-sent; twice -> that wallet 'failed', others continue.
+// 8. no retry when err.maybeSent is true, when the step hash has a receipt, or when the balance no longer covers amountIn.
 ```
 
 - [ ] **Step 2: Implement `backend/src/jobs/sell.js`**
@@ -4713,7 +4718,8 @@ async function runSell(ctx, handle, { keystore }) {
 async function sellOne(ctx, handle, { keystore, id, token, pct, to, slippageBps, lens, router, view }) {
   if (handle.shouldStop()) return;
   const wallet = keystore.signer(id);
-  const [bal] = await callView(ctx.read, { to: token, iface: ERC20, fn: 'balanceOf', args: [wallet.address] });
+  const balanceNow = async () => (await callView(ctx.read, { to: token, iface: ERC20, fn: 'balanceOf', args: [wallet.address] }))[0];
+  const bal = await balanceNow();
   const amountIn = pct === 100 ? bal : (bal * BigInt(pct)) / 100n;
   if (amountIn === 0n) return;
   const [allowance] = await callView(ctx.read, { to: token, iface: ERC20, fn: 'allowance', args: [wallet.address, router] });
@@ -4731,7 +4737,11 @@ async function sellOne(ctx, handle, { keystore, id, token, pct, to, slippageBps,
   try {
     await attempt();
   } catch (err) {
-    if (!err.revert || !['TooLittleReceived', 'Expired'].includes(err.revert.name)) throw err;
+    if (!err.revert || !['TooLittleReceived', 'Expired'].includes(err.revert.name) || err.maybeSent) throw err;
+    const prior = handle.get().steps[key];
+    if (prior && prior.hash && (await ctx.read.call('eth_getTransactionReceipt', [prior.hash]))) throw new Error(`The earlier sell for wallet ${id} already landed; not selling twice.`);
+    // The balance must still cover the amount; a sell that landed unseen would have spent it.
+    if ((await balanceNow()) < amountIn) throw new Error(`Wallet ${id} no longer holds the amount to sell; not retrying.`);
     clearStep(handle, key);
     handle.update((j) => { j.steps[key] = { amountIn: amountIn.toString() }; });
     await attempt();
