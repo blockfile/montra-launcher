@@ -98,3 +98,24 @@ test('tokenView returns key and quoteIsCurrency0 from the lens struct', async ()
   assert.equal(r.quoteIsCurrency0, true);
   assert.equal(r.quote, HYPE);
 });
+
+test('planBurst pins one block when blockTag is omitted, across several callMany chunks', async () => {
+  const inner = ethCallHandler({ [ROUTER_ADDR]: { iface: ROUTER, fns: { quoteExactIn: (args) => resultFor('quoteExactIn', curve(BigInt(args[2]))) } } });
+  const rpc = fakeRpc({
+    eth_call: inner,
+    eth_getBlockByNumber: () => ({ number: '0x20', timestamp: '0x1', baseFeePerGas: '0x1' }),
+  });
+  const amounts = Array.from({ length: 60 }, () => 10n ** 16n);
+  const plan = await T.planBurst(rpc, ROUTER_ADDR, { key: KEY, zeroForOne: true, amounts, slippageBps: 100 });
+  const evals = rpc.calls.filter((c) => c.method === 'eth_call');
+  assert.equal(evals.length, 60);
+  assert.ok(evals.every((c) => c.params[1] === '0x20'));
+  assert.ok(plan.every((p) => p.blockTag === '0x20'));
+});
+
+test('planBurst with an explicit blockTag does not read the latest block', async () => {
+  const rpc = lensRpc();
+  const plan = await T.planBurst(rpc, ROUTER_ADDR, { key: KEY, zeroForOne: true, amounts: [10n ** 17n], slippageBps: 100, blockTag: '0x10' });
+  assert.equal(rpc.calls.filter((c) => c.method === 'eth_getBlockByNumber').length, 0);
+  assert.equal(plan[0].blockTag, '0x10');
+});

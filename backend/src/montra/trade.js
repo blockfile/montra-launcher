@@ -1,7 +1,7 @@
 'use strict';
-const { getAddress, MaxUint256 } = require('ethers');
+const { getAddress, MaxUint256, toQuantity } = require('ethers');
 const { LENS, ROUTER, ERC20, HYPE } = require('./abi');
-const { callView, callMany } = require('./call');
+const { callView, callMany, latestBlock } = require('./call');
 
 const GAS = { hypeTransfer: 21000n, approve: 100000n, swapCap: 350000n };
 
@@ -24,8 +24,12 @@ async function quoteExactIn(rpc, router, { key, zeroForOne, amountIn, blockTag =
   return BigInt(r[0]);
 }
 
-// Buy k gets quote(S_k) - quote(S_{k-1}), S the running sum of amounts, all at one block tag.
+// Buy k gets quote(S_k) - quote(S_{k-1}), S the running sum of amounts, all at one block.
+// An omitted or 'latest' blockTag is resolved once to a concrete block number, because
+// callMany sends chunks of 50 and a new block between chunks would break the math.
+// Each entry carries the blockTag it was priced at.
 async function planBurst(rpc, router, { key, zeroForOne, amounts, slippageBps, blockTag = 'latest' }) {
+  if (blockTag === 'latest') blockTag = toQuantity((await latestBlock(rpc)).number);
   const cumulative = [];
   let s = 0n;
   for (const a of amounts) { s += a; cumulative.push(s); }
@@ -35,7 +39,7 @@ async function planBurst(rpc, router, { key, zeroForOne, amounts, slippageBps, b
     const q = BigInt(quotes[k][0]);
     const expectedOut = q - prev;
     prev = q;
-    return { amountIn, expectedOut, minOut: (expectedOut * BigInt(10000 - slippageBps)) / 10000n };
+    return { amountIn, expectedOut, minOut: (expectedOut * BigInt(10000 - slippageBps)) / 10000n, blockTag };
   });
 }
 
