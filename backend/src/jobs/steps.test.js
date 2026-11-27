@@ -211,3 +211,31 @@ test('an unknown failure from the real sender path leaves the step pending (mayb
   await assert.rejects(runStep(ctx, { get: () => job, update: (m) => m(job) }, 'k', { wallet: { address: '0xa' }, tx: {}, kind: 'transfer' }));
   assert.equal(job.steps.k.status, 'signed');
 });
+
+test('I2: a deadline given to runStep is stored with the signed record, and kept through a resend', async () => {
+  const job = { steps: {} };
+  const handle = { get: () => job, update: (m) => m(job) };
+  const ctx = { sender: {
+    send: async (o) => { await o.persist({ status: 'signed', raw: '0xr', hash: '0xh', nonce: 3 }); throw sendErr({ action: 'unconfirmed', maybeSent: true }); },
+    resend: async (o) => { await o.persist({ status: 'mined', hash: o.hash, nonce: o.nonce, raw: o.raw }); return {}; },
+  } };
+  await assert.rejects(runStep(ctx, handle, 'sell:w1', { wallet: { address: '0xa' }, tx: {}, kind: 'trade', deadline: 1234 }));
+  assert.equal(job.steps['sell:w1'].deadline, 1234);
+  await runStep(ctx, handle, 'sell:w1', { wallet: { address: '0xa' }, tx: {}, kind: 'trade' });
+  assert.equal(job.steps['sell:w1'].status, 'mined');
+  assert.equal(job.steps['sell:w1'].deadline, 1234);
+});
+
+test('I2: a new signature drops what was recorded about the old bytes (stamps, verdicts, the old deadline)', async () => {
+  const h = fakeHandle();
+  h.job.steps.a = { status: 'expired', raw: '0xold', hash: '0xold', nonce: 3, deadSeenAt: 5, expiredAt: 6, refusedAt: 7, code: 'x', blockNumber: 9, gasUsed: 1, deadline: 100, amountIn: '50' };
+  await stepPersist(h, 'a', { kind: 'trade', deadline: 200 })({ status: 'signed', raw: '0xnew', hash: '0xnew', nonce: 3 });
+  assert.deepEqual(h.job.steps.a, { status: 'signed', raw: '0xnew', hash: '0xnew', nonce: 3, kind: 'trade', deadline: 200, amountIn: '50' });
+  // No deadline given for the new bytes: the old one is not carried over to them.
+  h.job.steps.b = { status: 'refused', raw: '0xold', hash: '0xold', nonce: 1, deadline: 100 };
+  await stepPersist(h, 'b', { kind: 'trade' })({ status: 'signed', raw: '0xnew', hash: '0xnew', nonce: 1 });
+  assert.equal(h.job.steps.b.deadline, undefined);
+  // The same bytes again (sent, mined): nothing is dropped.
+  await stepPersist(h, 'a', { kind: 'trade' })({ status: 'sent', raw: '0xnew', hash: '0xnew', nonce: 3 });
+  assert.equal(h.job.steps.a.deadline, 200);
+});

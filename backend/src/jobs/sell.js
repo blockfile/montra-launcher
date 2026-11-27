@@ -7,6 +7,7 @@ const { ERC20 } = require('../montra/abi');
 const { callView, latestBlock } = require('../montra/call');
 const T = require('../montra/trade');
 const { runStep, clearStep } = require('./steps');
+const { expireDeadTrades, expiredOnResend } = require('./pending');
 
 const SELL_DEADLINE_S = 20;
 const RETRY_REVERTS = new Set(['TooLittleReceived', 'Expired']);
@@ -39,6 +40,9 @@ async function runSell(ctx, handle, { keystore }) {
   const view = await T.tokenView(ctx.read, lens, token);
   const devAddr = keystore.devWallet().address;
   const to = recipient === 'self' ? null : devAddr;
+  // A sell left in flight past its deadline, with no receipt, can only revert: marked expired
+  // (checked twice, 15 s apart), it is re-quoted and re-signed below like a refused one.
+  await expireDeadTrades(ctx, handle, walletIds.map((id) => `sell:${id}`));
   // Sells enter the sender one at a time, in plan order: wallet k+1 quotes and signs only once
   // wallet k's sell has entered (see OPENS) or wallet k is finished. A wallet that throws, is
   // skipped or has nothing to sell lets the next one in as soon as its own turn has come, never
@@ -90,11 +94,17 @@ async function sellOne(ctx, handle, { keystore, id, token, pct, to, slippageBps,
   const recorded = handle.get().steps[key];
   const onPersist = (rec) => { if (OPENS.has(rec.status)) entered(); };
 
-  // Mined, dropped, or bytes that may be on the wire: settle what is on record, never re-sign.
+  // Mined, dropped, or bytes that may be on the wire: settle what is on record, never re-sign,
+  // unless Montra answers Expired to these very bytes and they have no receipt (dead: below).
   if (recorded && (recorded.status === 'mined' || recorded.status === 'dropped' || mayBePosted(recorded))) {
     if (mayBePosted(recorded) && recorded.status !== 'mined') await turn;
-    await runStep(ctx, handle, key, { wallet, kind: 'trade', tx: {}, onPersist });
-    return;
+    try {
+      await runStep(ctx, handle, key, { wallet, kind: 'trade', tx: {}, onPersist });
+      return;
+    } catch (err) {
+      if (!(await expiredOnResend(ctx, handle, key, recorded, err))) throw err;
+      handle.log(`Wallet ${id}: Montra ran the sell ${recorded.hash} past its deadline (Expired) and it has no receipt; it can only revert, so it is re-quoted.`);
+    }
   }
   // A refused or reverted step is re-signed only if its hash never landed successfully.
   if ((await recordLanded(ctx, handle, key)) === 'mined') return;
@@ -128,7 +138,7 @@ async function sellOne(ctx, handle, { keystore, id, token, pct, to, slippageBps,
     if (!(minOut > 0n)) throw new Error(`The sell for wallet ${id} would have a minimum output of 0; not selling without slippage protection.`);
     const { timestamp } = await latestBlock(ctx.read);
     const tx = T.buildSell({ router, key: view.key, quoteIsCurrency0: view.quoteIsCurrency0, amountIn, minOut, recipient: to || wallet.address, deadline: timestamp + SELL_DEADLINE_S });
-    return runStep(ctx, handle, key, { wallet, kind: 'trade', tx: { ...tx, gasLimit: T.GAS.swapCap }, onPersist });
+    return runStep(ctx, handle, key, { wallet, kind: 'trade', tx: { ...tx, gasLimit: T.GAS.swapCap }, onPersist, deadline: timestamp + SELL_DEADLINE_S });
   };
   try {
     await attempt();

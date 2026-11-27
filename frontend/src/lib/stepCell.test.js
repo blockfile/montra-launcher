@@ -29,3 +29,7 @@ test('fundKeys and sweepKeys follow the job step keys', () => {
   assert.deepEqual(fundKeys('w1'), { hype: 'hype:w1', quote: 'quote:w1', approve: 'approveQuote:w1' });
   assert.deepEqual(sweepKeys('w1', '0xT', '0xQ'), { token: 'token:0xT:w1', quote: 'token:0xQ:w1', hype: 'hype:w1' });
 });
+
+test('an expired step reads as expired, in the bad tone', () => {
+  assert.deepEqual(stepCell({ status: 'expired' }), { label: 'expired', tone: 'bad' });
+});

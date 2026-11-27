@@ -88,3 +88,10 @@ test('isCurrentRequest rejects a response whose counter has moved on', () => {
   assert.equal(isCurrentRequest(3, 3), true);
   assert.equal(isCurrentRequest(3, 4), false);
 });
+
+test('an expired buy or sell (past its deadline, no receipt) says Resume re-quotes it', () => {
+  const e = outcome('expired');
+  assert.equal(e.tone, 'bad');
+  assert.match(e.label, /expired/);
+  assert.match(e.label, /Resume/);
+});

@@ -6,11 +6,17 @@
 // bare -32003, sending switched off. 'unknown' is never here: it may have been posted.
 const REFUSED = new Set(['permanent', 'revert', 'funds', 'barred', 'exhausted', 'never-resend', 'off']);
 
+// What a step records about one set of signed bytes. A new signature (another hash) makes them
+// stale: a guard's stamp, a verdict, or a deadline the new bytes may not carry.
+const ABOUT_THE_BYTES = ['raw', 'deadSeenAt', 'expiredAt', 'refusedAt', 'code', 'blockNumber', 'gasUsed', 'deadline'];
+
 function stepPersist(handle, key, meta = {}) {
   return async (rec) => {
     handle.update((job) => {
       const prev = job.steps[key] || {};
-      const next = { ...prev, ...meta, status: rec.status, hash: rec.hash, nonce: rec.nonce };
+      const next = { ...prev };
+      if (prev.hash !== undefined && prev.hash !== rec.hash) for (const k of ABOUT_THE_BYTES) delete next[k];
+      Object.assign(next, meta, { status: rec.status, hash: rec.hash, nonce: rec.nonce });
       if (rec.raw !== undefined) next.raw = rec.raw;
       if (rec.dryRun) next.dryRun = true;
       if (rec.receipt) {
@@ -25,9 +31,11 @@ function stepPersist(handle, key, meta = {}) {
 
 const stepDone = (job, key) => Boolean(job.steps[key] && job.steps[key].status === 'mined');
 
+const isPending = (s) => Boolean(s && (s.status === 'signed' || s.status === 'sent') && s.raw);
+
 function pendingSteps(job) {
   return Object.entries(job.steps)
-    .filter(([, s]) => (s.status === 'signed' || s.status === 'sent') && s.raw)
+    .filter(([, s]) => isPending(s))
     .map(([key, s]) => ({ key, raw: s.raw, hash: s.hash, nonce: s.nonce }));
 }
 
@@ -37,13 +45,17 @@ function pendingSteps(job) {
 // onPersist(rec), optional, runs after each record is stored. The sender stores 'signed'
 // immediately before it takes its scheduler slot, so a caller can order entry by it. A
 // throwing listener never breaks the send.
-async function runStep(ctx, handle, key, { wallet, tx, kind = 'trade', priority = 1, reconcile, onPersist }) {
+// deadline, for a trade: the on-chain deadline (block time, seconds) the bytes of `tx` carry.
+// It is stored with them, so a later check can tell when they can only revert (jobs/pending.js).
+async function runStep(ctx, handle, key, { wallet, tx, kind = 'trade', priority = 1, reconcile, onPersist, deadline }) {
   const s = handle.get().steps[key];
   if (s && s.status === 'mined') return { skipped: true, hash: s.hash };
   // Dropped by the pending-send guard: a later job may have replaced it. Terminal
   // for this job; signing again here could pay twice.
   if (s && s.status === 'dropped') return { skipped: true, dropped: true, hash: s.hash };
-  const store = stepPersist(handle, key, { kind, from: wallet.address });
+  const meta = { kind, from: wallet.address };
+  if (deadline !== undefined && deadline !== null) meta.deadline = Number(deadline);
+  const store = stepPersist(handle, key, meta);
   const persist = onPersist
     ? async (rec) => { await store(rec); try { onPersist(rec); } catch { /* a listener never breaks a send */ } }
     : store;
@@ -67,4 +79,4 @@ async function runStep(ctx, handle, key, { wallet, tx, kind = 'trade', priority 
 
 function clearStep(handle, key) { handle.update((job) => { delete job.steps[key]; }); }
 
-module.exports = { stepPersist, stepDone, pendingSteps, runStep, clearStep };
+module.exports = { stepPersist, stepDone, pendingSteps, isPending, runStep, clearStep };

@@ -234,3 +234,10 @@ test('Stop before a retry: the re-quote is not signed', async () => {
   await runSell(ctx, handle, { keystore });
   assert.equal(sellsOf(sends).length, 1);
 });
+
+test('I2: a fresh sell records the deadline its bytes carry', async () => {
+  const { ctx, sends, handle, keystore, job } = setup({ timestamp: 7000, allowance: { [W1]: MaxUint256 } });
+  await runSell(ctx, handle, { keystore });
+  assert.equal(decode(sellsOf(sends)[0]).deadline, 7020n);
+  assert.equal(job.steps['sell:w1'].deadline, 7020);
+});

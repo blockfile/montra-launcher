@@ -1,6 +1,6 @@
 // How one step of a fund or sweep job reads in the per-wallet status table.
 
-const TONE = { mined: 'ok', sent: 'wait', signed: 'wait', reverted: 'bad', refused: 'bad', dropped: 'bad' };
+const TONE = { mined: 'ok', sent: 'wait', signed: 'wait', reverted: 'bad', refused: 'bad', dropped: 'bad', expired: 'bad' };
 
 /**
  * { label, tone } for a step record. With no record, the cell is `pending`

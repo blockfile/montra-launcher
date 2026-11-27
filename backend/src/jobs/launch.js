@@ -13,7 +13,7 @@ const T = require('../montra/trade');
 const { waitForWindowEnd } = require('../montra/antisnipe');
 const { feeFields } = require('../send/fees');
 const { runStep, clearStep } = require('./steps');
-const { sendsClosedReason } = require('./pending');
+const { sendsClosedReason, expireDeadTrades, expiredOnResend } = require('./pending');
 const { pctOfSupply, capFirstBuyTokens } = require('../../../shared/supplyShare');
 const { formatUnits } = require('../../../shared/units');
 
@@ -448,9 +448,10 @@ async function buyOne(ctx, handle, { keystore, plan, launch, view, b, minOut, de
     return { ...T.buildBuy({ router: plan.addresses.router, key: view.key, quoteIsCurrency0: view.quoteIsCurrency0, quote: plan.quote.address, amountIn: b.amountIn, minOut: min, recipient: wallet.address, deadline: dl }), gasLimit: T.GAS.swapCap };
   };
 
-  // A step refused in an earlier run is re-signed only if its hash never landed.
+  // A step refused, or expired (past its deadline with no receipt), in an earlier run is
+  // re-signed only if its hash never landed.
   const before = handle.get().steps[key];
-  if (before && before.status === 'refused') await recordLanded(ctx, handle, key);
+  if (before && (before.status === 'refused' || before.status === 'expired')) await recordLanded(ctx, handle, key);
 
   const now = handle.get().steps[key];
   if (!(now && now.status === 'mined')) {
@@ -460,13 +461,16 @@ async function buyOne(ctx, handle, { keystore, plan, launch, view, b, minOut, de
     // takes the scheduler slot right after this record) has run before the next buy starts.
     const onPersist = (rec) => { if (rec.status === 'signed') setImmediate(entered); };
     let out;
+    const resending = mayBePosted(now);
     try {
       // Bytes that may be on the wire are resent as they are; only a fresh send is built.
-      out = await runStep(ctx, handle, key, { wallet, kind: 'trade', priority: 0, tx: mayBePosted(now) ? {} : build(minOut, deadline), onPersist });
+      out = await runStep(ctx, handle, key, { wallet, kind: 'trade', priority: 0, tx: resending ? {} : build(minOut, deadline), deadline: resending ? undefined : deadline, onPersist });
     } catch (err) {
       // Re-quote and re-sign only a stale minimum or deadline, only when nothing may have been
-      // posted, and only when the recorded hash has no receipt.
-      if (!err || !err.revert || !RETRY_REVERTS.has(err.revert.name) || err.maybeSent !== false) throw err;
+      // posted, and only when the recorded hash has no receipt. Or bytes resent that Montra ran
+      // past their deadline (Expired) with no receipt: they can only revert (pending.js).
+      const stale = Boolean(err && err.revert && RETRY_REVERTS.has(err.revert.name) && err.maybeSent === false);
+      if (!stale && !(resending && (await expiredOnResend(ctx, handle, key, now, err)))) throw err;
       const landed = await recordLanded(ctx, handle, key);
       if (landed === 'mined') throw new Error(`The earlier buy for wallet ${b.walletId} already landed; not buying twice.`);
       if (landed === 'reverted') throw new Error(`The earlier buy for wallet ${b.walletId} was mined but reverted; press Resume to buy again.`);
@@ -475,8 +479,10 @@ async function buyOne(ctx, handle, { keystore, plan, launch, view, b, minOut, de
       const block = await pinAfter(ctx, handle, end);
       const fresh = await T.quoteExactIn(ctx.read, plan.addresses.router, { key: view.key, zeroForOne: T.buyDirection(view.quoteIsCurrency0), amountIn: b.amountIn, blockTag: toQuantity(block.number) });
       const tx = build((fresh * (10000n - slip)) / 10000n, block.timestamp + BUY_DEADLINE_S);
-      handle.log(`Wallet ${b.walletId}: the buy was refused (${err.revert.name}); re-quoted at the latest block and re-signed once.`);
-      out = await runStep(ctx, handle, key, { wallet, kind: 'trade', priority: 0, tx });
+      handle.log(stale
+        ? `Wallet ${b.walletId}: the buy was refused (${err.revert.name}); re-quoted at the latest block and re-signed once.`
+        : `Wallet ${b.walletId}: Montra ran the buy ${now.hash} past its deadline (Expired) and it has no receipt; it can only revert, so it was re-quoted at the latest block and re-signed once.`);
+      out = await runStep(ctx, handle, key, { wallet, kind: 'trade', priority: 0, tx, deadline: block.timestamp + BUY_DEADLINE_S });
     }
     if (out && out.dropped) {
       handle.log(`Wallet ${b.walletId}: the buy was dropped by a later job's check; it is not sent again.`);
@@ -526,6 +532,9 @@ async function runBuys(ctx, handle, { keystore, plan, launch, windowEnd = 0 }) {
   const supply = big(plan.supply, 'supply');
   slippageOf(plan);
   const buys = (plan.buys || []).map((b, k) => ({ walletId: b.walletId, address: b.address, amountIn: big(b.amountIn, `buys[${k}].amountIn`) }));
+  // A buy left in flight past its deadline, with no receipt, can only revert: marked expired
+  // (checked twice, 15 s apart), it is priced with the rest and re-signed like a refused one.
+  await expireDeadTrades(ctx, handle, buys.map((b) => `buy:${b.walletId}`));
   const stepOf = (key) => handle.get().steps[key];
   const settled = (s) => Boolean(s && (s.status === 'mined' || s.status === 'dropped'));
   const toBuy = buys.filter((b) => !settled(stepOf(`buy:${b.walletId}`)));

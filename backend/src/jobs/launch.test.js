@@ -131,6 +131,7 @@ async function launchSetup(o = {}) {
     },
     eth_getCode: ([a], next) => (chain.launchedAt !== null && getAddress(a) === fx.launchToken ? '0x6080' : next()),
     eth_getTransactionReceipt: ([h]) => receipts[h] || null,
+    eth_getTransactionByHash: () => null,
     eth_getBlockByNumber: ([tag]) => {
       if (tag !== 'latest' && o.blockByNumberFails) throw new RpcError({ code: -32000, message: 'header not found' });
       // A lagging read node: after the pool became visible, some 'latest' answers are an old block.
@@ -951,4 +952,80 @@ test('the dev wallet check ignores letter case', async () => {
   const s = await launchSetup({ editPlan: (p) => { p.dev.address = p.dev.address.toLowerCase(); } });
   await s.run();
   assert.equal(s.of('launch').length, 1);
+});
+
+// ---------------------------------------------------------------- I2. dead buys
+
+// The stub sender's raw is a placeholder; a real signature of the same transaction, so the
+// deadline can be read from the bytes themselves.
+async function signedLike(rec, nonce) {
+  const raw = await keys.w1.signTransaction({ type: 2, chainId: 99901, nonce, to: rec.tx.to, data: rec.tx.data, value: rec.tx.value ?? 0n, gasLimit: rec.tx.gasLimit, maxFeePerGas: 2n * BASE_FEE, maxPriorityFeePerGas: 0n });
+  return { raw, hash: require('ethers').keccak256(raw) };
+}
+const unconfirmedW1 = (rec, { hash }) => (rec.kind === 'trade' && rec.from === W1 ? new SendError('No receipt yet; it may still land', { action: 'unconfirmed', hash, nonce: 2, maybeSent: true }) : null);
+
+test('I2: every fresh buy records the deadline its bytes carry', async () => {
+  const s = await launchSetup();
+  await s.run();
+  for (const [id, addr] of [['w1', W1], ['w2', W2]]) {
+    assert.equal(s.job().steps[`buy:${id}`].deadline, Number(swapOf(s.of('trade', addr)[0]).deadline));
+  }
+});
+
+test('I2: a resumed buy left signed past its deadline, with no receipt, is marked expired after two checks 15 s apart, re-priced and bought once', async () => {
+  const s = await launchSetup({ fail: unconfirmedW1 });
+  await assert.rejects(s.run(), /1 of 2 wallets/);
+  const first = s.of('trade', W1)[0];
+  const real = await signedLike(first, 2);
+  s.handle.update((j) => { Object.assign(j.steps['buy:w1'], real); });
+  const deadline = s.job().steps['buy:w1'].deadline;
+  assert.equal(deadline, Number(swapOf(first).deadline));
+  s.chain.ts = deadline + 1;
+  const before = s.chain.ts;
+  s.fx.fail = null;
+  await s.run();
+  assert.deepEqual(s.resends, [], 'the dead bytes are never resent');
+  const w1 = s.of('trade', W1);
+  assert.equal(w1.length, 2);
+  assert.ok(w1[1].at - before >= 15, 'bought only after a second check 15 s later');
+  assert.ok(Number(swapOf(w1[1]).deadline) > deadline);
+  assert.equal(s.job().steps['buy:w1'].status, 'mined');
+  assert.notEqual(s.job().steps['buy:w1'].hash, real.hash);
+  assert.equal(s.job().data.result.buys[0].status, 'mined');
+});
+
+test('I2: a resumed buy still before its deadline is resent as it is', async () => {
+  const s = await launchSetup({ fail: unconfirmedW1 });
+  await assert.rejects(s.run(), /1 of 2 wallets/);
+  const real = await signedLike(s.of('trade', W1)[0], 2);
+  s.handle.update((j) => { Object.assign(j.steps['buy:w1'], real); });
+  s.chain.ts = s.job().steps['buy:w1'].deadline;
+  s.fx.fail = null;
+  await s.run();
+  assert.deepEqual(s.resends.map((r) => r.raw), [real.raw]);
+  assert.equal(s.of('trade', W1).length, 1);
+});
+
+test('I2: an Expired answer to a resent buy, with no receipt, is re-quoted and bought once', async () => {
+  const s = await launchSetup({ fail: unconfirmedW1 });
+  await assert.rejects(s.run(), /1 of 2 wallets/);
+  const old = s.job().steps['buy:w1'];
+  s.fx.fail = null;
+  s.fx.onResend = (r) => { throw refusal('Expired', { hash: r.hash, maybeSent: true }); };
+  await s.run();
+  assert.equal(s.resends.length, 1);
+  const w1 = s.of('trade', W1);
+  assert.equal(w1.length, 2);
+  assert.equal(s.job().steps['buy:w1'].status, 'mined');
+  assert.notEqual(s.job().steps['buy:w1'].hash, old.hash);
+  assert.equal(s.job().data.result.buys[0].status, 'mined');
+});
+
+test('I2: an Expired answer to a resent buy whose hash has a receipt is never re-bought', async () => {
+  const s = await launchSetup({ fail: unconfirmedW1 });
+  await assert.rejects(s.run(), /1 of 2 wallets/);
+  s.fx.fail = null;
+  s.fx.onResend = (r) => { s.receipts[r.hash] = ok(99); throw refusal('Expired', { hash: r.hash, maybeSent: true }); };
+  await s.run().catch(() => {});
+  assert.equal(s.of('trade', W1).length, 1, 'no second buy');
 });

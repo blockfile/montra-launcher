@@ -77,12 +77,14 @@ export function routeSummary(plan) {
     .join(', ');
 }
 
-const TONE = { mined: 'ok', confirmed: 'ok', sent: 'wait', signed: 'wait', unconfirmed: 'wait', failed: 'bad', reverted: 'bad', refused: 'bad', dropped: 'bad' };
+const TONE = { mined: 'ok', confirmed: 'ok', sent: 'wait', signed: 'wait', unconfirmed: 'wait', failed: 'bad', reverted: 'bad', refused: 'bad', dropped: 'bad', expired: 'bad' };
 
 /** One buy, approval or sell status as { label, tone } for a status table. */
 export function outcome(status, { running = false, dryRun = false } = {}) {
   if (!status) return running ? { label: 'pending', tone: 'wait' } : { label: '—', tone: 'none' };
   if (status === 'unconfirmed') return { label: 'unconfirmed — may still land; press Resume', tone: 'wait' };
+  // Past its deadline with no receipt: those bytes can only revert, and Resume re-quotes it.
+  if (status === 'expired') return { label: 'expired — can only revert; Resume re-quotes it', tone: 'bad' };
   if (status === 'signed' && dryRun) return { label: 'signed (dry run)', tone: 'wait' };
   return { label: status, tone: TONE[status] || 'none' };
 }

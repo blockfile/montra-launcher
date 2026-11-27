@@ -66,6 +66,24 @@ That costs about $0.05 of gas in all. Check the token, the buys and the sells on
 - The wallet buys carry a slippage limit (`DEFAULT_SLIPPAGE_BPS`, default 1%). The creator's first buy is capped at `FIRST_BUY_MAX_SUPPLY_PCT` (default 10%) of supply.
 - Signed transactions never leave the server. The browser sends instructions; the server signs and sends.
 
+### A wallet is blocked by an earlier send
+
+**What the 409 means.** A fund, sweep, sell or launch is refused with a message like this:
+
+> Job `<id>` has a `<kind>` from `<wallet>` that may still land or has not been recorded (tx `<hash>`). Resume that job first.
+
+An earlier job signed a transaction from that wallet, and the console cannot yet prove that it will never land. Sending anything else from the wallet first could pay twice, or collide with its nonce, so nothing was started.
+
+Work through these in order.
+
+1. **Resume that job, by its id.** Open **Recent jobs** (on both pages), find the id from the message and press **Resume**. Resume checks whether the transaction landed, and records it if it did. Otherwise it sends the same signed bytes again. It never signs a second transaction for the same step. Without the console, use `curl -X POST -H "x-api-key: $API_KEY" http://127.0.0.1:3100/api/<path>/<id>/resume`, where `<path>` is `transfer/fund`, `transfer/sweep`, `sell` or `launch`.
+2. **For a trade (a buy or a sell), wait for its deadline.** A buy carries a deadline 300 s after the block it was priced at, and a sell 20 s. The 409 for a trade gives the deadline as a block time. Once the chain is past it and there is still no receipt, the bytes can only revert. The next Resume or start checks this twice, 15 s apart, then marks the step `expired`. The trade job re-quotes it and signs a fresh trade.
+3. **"Checking an earlier send of job `<id>` … try again in 15 s."** The console has seen once that the transaction is dead: another transaction used its nonce, or a trade's deadline passed. Read nodes can lag, so it needs a second look at least 15 s later. Press the same button again after 15 s.
+4. **Last resort, for a transfer or an approval stuck for good.** Use this when Resume keeps failing and the wallet's nonce never moves. Never do it for a trade; wait for the trade's deadline instead.
+   1. Export the wallet's key (Transfer page, **Export dev wallet** or **Export selected**).
+   2. In a wallet app on Elysium through the Montra RPC (`https://rpc.montramarkets.xyz`, chain 99901), send **0 HYPE to the wallet's own address** at the stuck nonce. The stuck nonce is the step's `nonce` in the job record (`GET /api/jobs`), and is normally the wallet's next nonce. If Montra answers `nonce-pending`, the old bytes are still on their way: stop and wait for them.
+   3. Once the self-transfer lands, the account's nonce is past the stuck one. Start the new job, wait 15 s, and start it again. The second check marks the old step `dropped`, and the new job goes ahead.
+
 ### Limits to know
 
 - On a row with an anti-snipe window, the buys wait until the window ends. There is no option to buy inside it, where a buy keeps about 1% of its tokens.

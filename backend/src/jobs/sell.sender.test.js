@@ -112,3 +112,83 @@ test('I5: a wallet refused before posting, or with nothing to sell, never holds 
   assert.equal(job.steps['sell:w1'].status, 'refused');
   assert.equal(job.steps['sell:w1'].code, 'gas-low');
 });
+
+// ---- I2: a sell whose bytes are past their deadline, with no receipt, can only revert.
+const { keccak256 } = require('ethers');
+const { RpcError } = require('../rpc/client');
+const { ALL_ERRORS } = require('../montra/abi');
+const { DROP_CONFIRM_MS } = require('./pending');
+
+const START_S = 1_800_000_000; // realSetup's virtual clock, in seconds
+async function oldSell(deadline, { nonce = 0 } = {}) {
+  const tx = T.buildSell({ router: ROUTER_ADDR, key: KEY, quoteIsCurrency0: true, amountIn: 1000n, minOut: 4950n, recipient: DEV.address, deadline });
+  const raw = await WALLETS[0].signTransaction({ type: 2, chainId: 99901, nonce, to: tx.to, data: tx.data, value: 0n, gasLimit: T.GAS.swapCap, maxFeePerGas: 1_000_000_000n, maxPriorityFeePerGas: 0n });
+  return { status: 'sent', raw, hash: keccak256(raw), nonce, kind: 'trade', from: WALLETS[0].address, amountIn: '1000', deadline };
+}
+const sellsTo = (s) => s.chain.sent.filter((r) => getAddress(r.tx.to) === getAddress(ROUTER_ADDR));
+
+test('I2: a resumed sell left sent past its deadline, with no receipt, is checked twice 15 s apart, marked expired, re-quoted and sold once', async () => {
+  const old = await oldSell(START_S - 100);
+  const s = realSetup({ ids: ['w1'], steps: { 'sell:w1': old } });
+  await s.run();
+  assert.equal(s.chain.attempts.some((a) => a.raw === old.raw), false, 'the expired bytes are never resent');
+  const sells = sellsTo(s);
+  assert.equal(sells.length, 1);
+  assert.equal(sells[0].tx.nonce, 0, 'the nonce the dead bytes held');
+  assert.ok(Number(sellOf(sells[0]).deadline) > old.deadline);
+  assert.equal(sellOf(sells[0]).amountIn, 1000n, 'the recorded amount stands');
+  assert.ok(sells[0].at - 1_800_000_000_000 >= DROP_CONFIRM_MS, 'only after a second check 15 s later');
+  const step = s.job().steps['sell:w1'];
+  assert.equal(step.status, 'mined');
+  assert.equal(step.hash, sells[0].hash);
+  assert.equal(step.deadline, Number(sellOf(sells[0]).deadline));
+  assert.ok(s.job().log.some((l) => /expired/i.test(l.message)));
+});
+
+test('I2: a resumed sell still before its deadline is resent as it is, never re-signed', async () => {
+  const old = await oldSell(START_S + 100);
+  const s = realSetup({ ids: ['w1'], steps: { 'sell:w1': old } });
+  await s.run();
+  assert.deepEqual(s.chain.attempts.map((a) => a.raw), [old.raw]);
+  assert.equal(s.job().steps['sell:w1'].status, 'mined');
+  assert.equal(s.job().steps['sell:w1'].hash, old.hash);
+});
+
+test('I2: Montra answering Expired to a resend, with no receipt, is dead: re-quoted and sold once', async () => {
+  // The local read says the deadline has not passed yet, so only Montra's own run says Expired.
+  const old = await oldSell(START_S + 100);
+  const expired = new RpcError({ code: 3, message: 'execution reverted', data: ALL_ERRORS.encodeErrorResult('Expired', [BigInt(old.deadline)]) });
+  const s = realSetup({ ids: ['w1'], steps: { 'sell:w1': old }, onSend: (rec) => { if (rec.raw === old.raw) throw expired; } });
+  await s.run();
+  assert.deepEqual(s.chain.attempts.map((a) => a.raw === old.raw), [true, false]);
+  assert.equal(sellsTo(s).length, 1);
+  assert.equal(s.job().steps['sell:w1'].status, 'mined');
+  assert.notEqual(s.job().steps['sell:w1'].hash, old.hash);
+});
+
+test('I2: an Expired answer to a resend is not dead when its receipt shows up: nothing is re-signed', async () => {
+  const old = await oldSell(START_S + 100);
+  const expired = new RpcError({ code: 3, message: 'execution reverted', data: ALL_ERRORS.encodeErrorResult('Expired', [BigInt(old.deadline)]) });
+  let s;
+  s = realSetup({ ids: ['w1'], steps: { 'sell:w1': old }, onSend: (rec) => { if (rec.raw === old.raw) { s.chain.land(old.hash); throw expired; } } });
+  await assert.rejects(s.run(), /1 of 1 sells failed/);
+  assert.equal(sellsTo(s).length, 0, 'no second sell');
+  const step = s.job().steps['sell:w1'];
+  assert.equal(step.hash, old.hash);
+  assert.notEqual(step.status, 'expired');
+});
+
+test('I2: a sell past its deadline whose receipt shows up on the second check is recorded, never re-sold', async () => {
+  const old = await oldSell(START_S - 100);
+  let reads = 0;
+  const s = realSetup({ ids: ['w1'], steps: { 'sell:w1': old } });
+  const base = s.chain.handlers.eth_getTransactionReceipt;
+  s.chain.handlers.eth_getTransactionReceipt = (params) => {
+    if (params[0] === old.hash && (reads += 1) >= 2) s.chain.land(old.hash);
+    return base(params);
+  };
+  await s.run();
+  assert.equal(sellsTo(s).length, 0);
+  assert.equal(s.job().steps['sell:w1'].status, 'mined');
+  assert.equal(s.job().steps['sell:w1'].hash, old.hash);
+});
