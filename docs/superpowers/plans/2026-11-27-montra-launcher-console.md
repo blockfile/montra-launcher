@@ -1200,7 +1200,7 @@ test('every interface the console needs has its functions', () => {
   for (const [iface, fns] of [
     [abi.REGISTRY, ['get', 'isKnownHook', 'hooks']],
     [abi.FACTORY, ['launch', 'launchEnabled', 'launchFee', 'configCount', 'getConfig', 'getModuleSet', 'predictTokenAddress', 'predictSplitterAddress']],
-    [abi.LENS, ['quoteExactIn', 'tokenView']],
+    [abi.LENS, ['tokenView']],
     [abi.ROUTER, ['swapExactIn']],
     [abi.QUOTE_REGISTRY, ['isEnabled']],
     [abi.ERC20, ['balanceOf', 'allowance', 'approve', 'transfer', 'decimals', 'symbol']],
@@ -2581,14 +2581,30 @@ git commit -m "feat(montra): launch params, CREATE2/poolId predictions, first-bu
 **Files:**
 - Create: `backend/src/montra/trade.js`, `backend/src/montra/trade.test.js`
 - Create: `backend/src/montra/antisnipe.js`, `backend/src/montra/antisnipe.test.js`
+- Modify: `backend/src/montra/errors.js` and `backend/src/montra/errors.test.js` (unwrap `UnexpectedRevert`, see Step 0)
 
 **Interfaces:**
-- Consumes: `LENS`, `ROUTER`, `HOOK`, `ERC20`, `HYPE` (Task 6); `callView`, `callMany`, `latestBlock` (Task 8).
+- Consumes: `LENS`, `ROUTER`, `ERC20`, `HYPE` (Task 6); `callView`, `callMany`, `latestBlock` (Task 8).
+- **`quoteExactIn` lives on LaunchRouter, not LaunchLens** (facts §1: selector `0x9efe7d00`, `quoteExactIn(PoolKey key, bool zeroForOne, uint128 amountIn) returns (uint256)`). It is non-view, but `eth_call` it like a view. Every quote and burst plan takes the **router** address.
+
+- [ ] **Step 0: Unwrap `UnexpectedRevert` in `decodeRevert` (test-first)**
+
+`quoteExactIn` wraps inner reverts as `UnexpectedRevert(bytes reason)` (`0xc47bc67c`); `PoolNotInitialized` arrives as `UnexpectedRevert(0x486aa307)`. Facts §8 also names `UnexpectedRevertBytes`. In `errors.test.js`, add:
+```js
+test('decodeRevert unwraps UnexpectedRevert layers to the inner error', () => {
+  const inner = ALL_ERRORS.encodeErrorResult('PoolNotInitialized', []);
+  const wrapped = ALL_ERRORS.encodeErrorResult('UnexpectedRevert', [inner]);
+  const r = decodeRevert(wrapped);
+  assert.equal(r.name, 'PoolNotInitialized');
+  assert.equal(explainRefusal(new RpcError({ code: 3, message: 'execution reverted', data: wrapped })).revert.name, 'PoolNotInitialized');
+});
+```
+Check `PoolNotInitialized`'s inputs in facts §1. If it takes arguments, encode them. Then, in `decodeRevert`, loop at most 4 times: while the parsed name is `UnexpectedRevert` or `UnexpectedRevertBytes`, re-parse `args[0]`. Return the innermost decodable error, or the wrapper itself when the inner bytes don't decode. Run `node --test src/montra/errors.test.js`: expect RED before the change and GREEN after.
 - Produces:
   - **Pool reads:**
     - `tokenView(rpc, lens, token)` → `{ key, quoteIsCurrency0: boolean, quote, raw }`;
-    - `quoteExactIn(rpc, lens, { key, zeroForOne, amountIn, blockTag })` → `bigint` amount out.
-  - **Burst quoting:** `planBurst(rpc, lens, { key, zeroForOne, amounts: bigint[], slippageBps, blockTag })` → `[{ amountIn, expectedOut, minOut }]`, quoted cumulatively at one block.
+    - `quoteExactIn(rpc, router, { key, zeroForOne, amountIn, blockTag })` → `bigint` amount out.
+  - **Burst quoting:** `planBurst(rpc, router, { key, zeroForOne, amounts: bigint[], slippageBps, blockTag })` → `[{ amountIn, expectedOut, minOut }]`, quoted cumulatively at one block.
   - **Transaction builders:** each returns `{ to, data, value }`, so the sender only adds the gas limit.
     - `buildBuy({ router, key, quoteIsCurrency0, quote, amountIn, minOut, recipient, deadline })`: on a HYPE quote `value = amountIn`, otherwise `value = 0n`;
     - `buildSell({ router, key, quoteIsCurrency0, amountIn, minOut, recipient, deadline })`: `value = 0n`;
@@ -2625,25 +2641,25 @@ const KEY = { currency0: HYPE, currency1: TOKEN, fee: 0x800000, tickSpacing: 200
 const curve = (amountIn) => (amountIn * 1000n * 10n ** 18n) / (10n ** 18n + amountIn);
 
 function lensRpc() {
-  return fakeRpc({ eth_call: ethCallHandler({ [LENS_ADDR]: { iface: LENS, fns: {
+  return fakeRpc({ eth_call: ethCallHandler({ [ROUTER_ADDR]: { iface: ROUTER, fns: {
     quoteExactIn: (args) => resultFor('quoteExactIn', curve(BigInt(args[2]))),
   } } }) });
 }
 function resultFor(fn, amountOut) {
   // Fill the real outputs: amountOut in the position facts §1 names, zeros elsewhere.
-  const outs = LENS.getFunction(fn).outputs;
+  const outs = ROUTER.getFunction(fn).outputs;
   return outs.map((o, i) => (i === 0 ? amountOut : o.baseType === 'bool' ? false : 0n));
 }
 
 test('quoteExactIn passes key, direction and amount', async () => {
   const rpc = lensRpc();
-  assert.equal(await T.quoteExactIn(rpc, LENS_ADDR, { key: KEY, zeroForOne: true, amountIn: 10n ** 18n }), curve(10n ** 18n));
+  assert.equal(await T.quoteExactIn(rpc, ROUTER_ADDR, { key: KEY, zeroForOne: true, amountIn: 10n ** 18n }), curve(10n ** 18n));
 });
 
 test('planBurst prices buy k as quote(S_k) - quote(S_{k-1}) at one block', async () => {
   const rpc = lensRpc();
   const amounts = [10n ** 17n, 2n * 10n ** 17n, 10n ** 17n];
-  const plan = await T.planBurst(rpc, LENS_ADDR, { key: KEY, zeroForOne: true, amounts, slippageBps: 100, blockTag: '0x10' });
+  const plan = await T.planBurst(rpc, ROUTER_ADDR, { key: KEY, zeroForOne: true, amounts, slippageBps: 100, blockTag: '0x10' });
   const S = [0n, 10n ** 17n, 3n * 10n ** 17n, 4n * 10n ** 17n];
   plan.forEach((p, k) => {
     assert.equal(p.amountIn, amounts[k]);
@@ -2705,16 +2721,16 @@ async function tokenView(rpc, lens, token) {
   return { key, quoteIsCurrency0, quote: quoteIsCurrency0 ? key.currency0 : key.currency1, raw: v };
 }
 
-async function quoteExactIn(rpc, lens, { key, zeroForOne, amountIn, blockTag = 'latest' }) {
-  const r = await callView(rpc, { to: lens, iface: LENS, fn: 'quoteExactIn', args: [keyTuple(key), zeroForOne, amountIn], blockTag });
+async function quoteExactIn(rpc, router, { key, zeroForOne, amountIn, blockTag = 'latest' }) {
+  const r = await callView(rpc, { to: router, iface: ROUTER, fn: 'quoteExactIn', args: [keyTuple(key), zeroForOne, amountIn], blockTag });
   return BigInt(r[0]);
 }
 
-async function planBurst(rpc, lens, { key, zeroForOne, amounts, slippageBps, blockTag = 'latest' }) {
+async function planBurst(rpc, router, { key, zeroForOne, amounts, slippageBps, blockTag = 'latest' }) {
   const cumulative = [];
   let s = 0n;
   for (const a of amounts) { s += a; cumulative.push(s); }
-  const quotes = await callMany(rpc, cumulative.map((amountIn) => ({ to: lens, iface: LENS, fn: 'quoteExactIn', args: [keyTuple(key), zeroForOne, amountIn] })), { blockTag });
+  const quotes = await callMany(rpc, cumulative.map((amountIn) => ({ to: router, iface: ROUTER, fn: 'quoteExactIn', args: [keyTuple(key), zeroForOne, amountIn] })), { blockTag });
   let prev = 0n;
   return amounts.map((amountIn, k) => {
     const q = BigInt(quotes[k][0]);
@@ -2744,7 +2760,7 @@ const buildHypeTransfer = ({ to, amount }) => ({ to, data: '0x', value: amount }
 module.exports = { GAS, tokenView, quoteExactIn, planBurst, buildBuy, buildSell, buildApprove, buildTransfer, buildHypeTransfer, buyDirection, sellDirection, keyTuple };
 ```
 
-The fake quote tests pass `args[2]` as the amount, so `quoteExactIn`'s argument order must be `[key, zeroForOne, amountIn]` (trading-and-sending.md). If facts §1 shows the lens taking a struct, wrap the three in one tuple in both `quoteExactIn` and `planBurst`, and update the fake to read `args[0]`.
+The fake quote tests pass `args[2]` as the amount, so `quoteExactIn`'s argument order must be `[key, zeroForOne, amountIn]`, as facts §1 confirms. The quote fake is registered on `ROUTER_ADDR` with `iface: ROUTER`. In the test file, drop the now-unused `LENS_ADDR` unless the `tokenView` test needs it: `tokenView` is on the lens.
 
 - [ ] **Step 4: Implement `backend/src/montra/antisnipe.js`**
 
@@ -4546,7 +4562,7 @@ async function runBuys(ctx, handle, { keystore, plan, launch }) {
   const view = await T.tokenView(ctx.read, plan.addresses.lens, launch.token);
   const block = await latestBlock(ctx.read);
   const pending = plan.buys.filter((b) => !(handle.get().steps[`buy:${b.walletId}`] || {}).status || handle.get().steps[`buy:${b.walletId}`].status !== 'mined');
-  const quotes = await T.planBurst(ctx.read, plan.addresses.lens, { key: view.key, zeroForOne: T.buyDirection(view.quoteIsCurrency0), amounts: pending.map((b) => BigInt(b.amountIn)), slippageBps: plan.slippageBps, blockTag: toQuantity(block.number) });
+  const quotes = await T.planBurst(ctx.read, plan.addresses.router, { key: view.key, zeroForOne: T.buyDirection(view.quoteIsCurrency0), amounts: pending.map((b) => BigInt(b.amountIn)), slippageBps: plan.slippageBps, blockTag: toQuantity(block.number) });
   const deadline = block.timestamp + BUY_DEADLINE_S;
 
   const outcomes = await Promise.allSettled(pending.map((b, k) => buyOne(ctx, handle, { keystore, plan, view, b, minOut: quotes[k].minOut, deadline })));
@@ -4577,7 +4593,7 @@ async function buyOne(ctx, handle, { keystore, plan, view, b, minOut, deadline }
   } catch (err) {
     if (!err.revert || !['TooLittleReceived', 'Expired'].includes(err.revert.name)) throw err;
     clearStep(handle, key);
-    const fresh = await T.quoteExactIn(ctx.read, plan.addresses.lens, { key: view.key, zeroForOne: T.buyDirection(view.quoteIsCurrency0), amountIn: BigInt(b.amountIn) });
+    const fresh = await T.quoteExactIn(ctx.read, plan.addresses.router, { key: view.key, zeroForOne: T.buyDirection(view.quoteIsCurrency0), amountIn: BigInt(b.amountIn) });
     const block = await latestBlock(ctx.read);
     await runStep(ctx, handle, key, { wallet, kind: 'trade', priority: 0, tx: { ...build((fresh * BigInt(10000 - plan.slippageBps)) / 10000n), data: T.buildBuy({ router: plan.addresses.router, key: view.key, quoteIsCurrency0: view.quoteIsCurrency0, quote: plan.quote.address, amountIn: BigInt(b.amountIn), minOut: (fresh * BigInt(10000 - plan.slippageBps)) / 10000n, recipient: wallet.address, deadline: block.timestamp + BUY_DEADLINE_S }).data } });
   }
@@ -4694,7 +4710,7 @@ async function sellOne(ctx, handle, { keystore, id, token, pct, to, slippageBps,
   const key = `sell:${id}`;
   handle.update((j) => { j.steps[key] = { ...(j.steps[key] || {}), amountIn: amountIn.toString() }; });
   const attempt = async () => {
-    const q = await T.quoteExactIn(ctx.read, lens, { key: view.key, zeroForOne: T.sellDirection(view.quoteIsCurrency0), amountIn });
+    const q = await T.quoteExactIn(ctx.read, router, { key: view.key, zeroForOne: T.sellDirection(view.quoteIsCurrency0), amountIn });
     const { timestamp } = await latestBlock(ctx.read);
     const tx = T.buildSell({ router, key: view.key, quoteIsCurrency0: view.quoteIsCurrency0, amountIn, minOut: (q * BigInt(10000 - slippageBps)) / 10000n, recipient: to || wallet.address, deadline: timestamp + SELL_DEADLINE_S });
     return runStep(ctx, handle, key, { wallet, kind: 'trade', tx: { ...tx, gasLimit: T.GAS.swapCap } });
@@ -5137,7 +5153,7 @@ const arg = (name) => { const i = process.argv.indexOf(name); return i > 0 ? pro
   const token = arg('--token');
   if (token) {
     const v = await T.tokenView(rpc, addrs.lens, token);
-    const out = await T.quoteExactIn(rpc, addrs.lens, { key: v.key, zeroForOne: T.buyDirection(v.quoteIsCurrency0), amountIn: 10n ** 16n });
+    const out = await T.quoteExactIn(rpc, addrs.router, { key: v.key, zeroForOne: T.buyDirection(v.quoteIsCurrency0), amountIn: 10n ** 16n });
     console.log('pool key', v.key, '0.01 quote buys', out.toString());
   }
 })().catch((e) => { console.error(e.message); process.exit(1); });
