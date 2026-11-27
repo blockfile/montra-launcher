@@ -28,7 +28,8 @@ function setup(opts = {}) {
   const sends = [];
   const balances = { [W1]: 1000n, [W2]: 400n, ...bal };
   const job = { id: 'j', data: { token: TOKEN, walletIds, pct, recipient, slippageBps }, steps };
-  const handle = { get: () => job, update: (m) => m(job), shouldStop: () => false, log() {} };
+  const stop = { v: false };
+  const handle = { get: () => job, update: (m) => m(job), shouldStop: () => stop.v, log() {} };
   const read = fakeRpc({
     eth_getBlockByNumber: () => ({ number: '0x10', timestamp: `0x${timestamp.toString(16)}`, baseFeePerGas: '0x5' }),
     eth_getTransactionReceipt: () => receipt,
@@ -59,7 +60,7 @@ function setup(opts = {}) {
     },
   };
   const keystore = { devWallet: () => ({ id: 'dev', address: DEV }), signer: (id) => keys[id] };
-  return { ctx, sends, handle, keystore, job, balances };
+  return { ctx, sends, handle, keystore, job, balances, stop };
 }
 const decode = (s) => ROUTER.parseTransaction({ data: s.tx.data }).args[0];
 const sellsOf = (sends) => sends.filter((s) => s.kind === 'trade');
@@ -150,8 +151,9 @@ test('no retry when maybeSent is not false, when the hash has a receipt, or when
   assert.equal(sellsOf(unk.sends).length, 1);
 
   const landed = setup({ allowance: { [W1]: MaxUint256 }, receipt: { status: '0x1', blockNumber: '0x1' }, failures: { w1: [refuse('Expired')] } });
-  await assert.rejects(() => runSell(landed.ctx, landed.handle, { keystore: landed.keystore }));
+  await runSell(landed.ctx, landed.handle, { keystore: landed.keystore });
   assert.equal(sellsOf(landed.sends).length, 1);
+  assert.equal(landed.job.steps['sell:w1'].status, 'mined');
 
   const spent = setup({ allowance: { [W1]: MaxUint256 }, failures: { w1: [refuse('Expired')] } });
   const orig = spent.ctx.sender.send;
@@ -182,9 +184,53 @@ test('a resume reuses the recorded amount for a refused step instead of recomput
   assert.equal(decode(sellsOf(sends)[0]).amountIn, 400n);
 });
 
-test('a refused step whose hash has a receipt is not sold again', async () => {
-  const { ctx, sends, handle, keystore } = setup({ allowance: { [W1]: MaxUint256 }, receipt: { status: '0x1', blockNumber: '0x1' },
+test('a refused step whose hash has a successful receipt reports mined and nothing is sent', async () => {
+  const { ctx, sends, handle, keystore, job } = setup({ allowance: { [W1]: MaxUint256 }, receipt: { status: '0x1', blockNumber: '0x1' },
     steps: { 'sell:w1': { status: 'refused', hash: '0x9', amountIn: '400', kind: 'trade' } } });
-  await assert.rejects(() => runSell(ctx, handle, { keystore }), /1 of 1 sells failed/);
+  await runSell(ctx, handle, { keystore });
   assert.equal(sends.length, 0);
+  assert.equal(job.steps['sell:w1'].status, 'mined');
+  assert.equal(job.data.result[0].status, 'mined');
+});
+
+test('a reverted step (0x0 receipt) is sold again for the recorded amount', async () => {
+  const { ctx, sends, handle, keystore, job } = setup({ pct: 50, bal: { [W1]: 800n }, allowance: { [W1]: MaxUint256 }, receipt: { status: '0x0', blockNumber: '0x1' },
+    steps: { 'sell:w1': { status: 'reverted', hash: '0x9', amountIn: '400', kind: 'trade' } } });
+  await runSell(ctx, handle, { keystore });
+  assert.equal(sellsOf(sends).length, 1);
+  assert.equal(decode(sellsOf(sends)[0]).amountIn, 400n);
+  assert.equal(job.data.result[0].status, 'mined');
+});
+
+test('an approval left sent is resent and settled even though the allowance already reads max', async () => {
+  const { ctx, sends, handle, keystore, job } = setup({ allowance: { [W1]: MaxUint256 },
+    steps: { 'approveSell:w1': { status: 'sent', hash: '0x7', nonce: 2, raw: '0xraw', kind: 'approval' } } });
+  ctx.sender.resend = async (o) => { sends.push({ from: o.address, resent: true, kind: o.kind }); await o.persist({ status: 'mined', hash: o.hash, nonce: o.nonce, receipt: { blockNumber: '0x1', gasUsed: '0x1' } }); return {}; };
+  await runSell(ctx, handle, { keystore });
+  assert.equal(job.steps['approveSell:w1'].status, 'mined');
+  assert.deepEqual(sends.map((s) => [s.kind, Boolean(s.resent)]), [['approval', true], ['trade', false]]);
+});
+
+test('a wallet whose approval is left in flight is reported unconfirmed', async () => {
+  const { ctx, handle, keystore, job } = setup({ allowance: { [W1]: 0n },
+    steps: { 'approveSell:w1': { status: 'sent', hash: '0x7', nonce: 2, raw: '0xraw', kind: 'approval' } } });
+  ctx.sender.resend = async () => { throw new SendError('no receipt yet', { action: 'unconfirmed', maybeSent: true }); };
+  await assert.rejects(() => runSell(ctx, handle, { keystore }), /1 of 1 sells failed/);
+  assert.equal(job.data.result[0].status, 'unconfirmed');
+});
+
+test('Stop during the approval send: no trade is sent', async () => {
+  const { ctx, sends, handle, keystore, stop } = setup({ allowance: { [W1]: 0n } });
+  const orig = ctx.sender.send;
+  ctx.sender.send = async (o) => { const r = await orig(o); stop.v = true; return r; };
+  await runSell(ctx, handle, { keystore });
+  assert.deepEqual(sends.map((s) => s.kind), ['approval']);
+});
+
+test('Stop before a retry: the re-quote is not signed', async () => {
+  const { ctx, sends, handle, keystore, stop } = setup({ allowance: { [W1]: MaxUint256 }, failures: { w1: [refuse('Expired')] } });
+  const orig = ctx.sender.send;
+  ctx.sender.send = async (o) => { try { return await orig(o); } finally { stop.v = true; } };
+  await runSell(ctx, handle, { keystore });
+  assert.equal(sellsOf(sends).length, 1);
 });

@@ -10,7 +10,23 @@ const { runStep, clearStep } = require('./steps');
 
 const SELL_DEADLINE_S = 20;
 const RETRY_REVERTS = new Set(['TooLittleReceived', 'Expired']);
+const succeeded = (r) => r.status === '0x1' || r.status === 1 || r.status === 1n || r.status === '1';
 const mayBePosted = (s) => Boolean(s && (s.status === 'mined' || ((s.status === 'signed' || s.status === 'sent') && s.raw)));
+
+// The chain's word on a recorded hash: 'mined' (recorded as such), 'reverted' (its nonce is spent
+// and it can never land), or null when there is no receipt.
+async function recordLanded(ctx, handle, key) {
+  const s = handle.get().steps[key];
+  if (!s || !s.hash) return null;
+  const receipt = await ctx.read.call('eth_getTransactionReceipt', [s.hash]);
+  if (!receipt) return null;
+  const status = succeeded(receipt) ? 'mined' : 'reverted';
+  handle.update((j) => {
+    const cur = j.steps[key];
+    if (cur && cur.hash === s.hash) { cur.status = status; cur.blockNumber = Number(BigInt(receipt.blockNumber ?? 0)); }
+  });
+  return status;
+}
 
 async function runSell(ctx, handle, { keystore }) {
   const { token, walletIds, pct, recipient, slippageBps } = handle.get().data;
@@ -23,7 +39,8 @@ async function runSell(ctx, handle, { keystore }) {
     j.data.result = walletIds.map((id, i) => {
       const s = j.steps[`sell:${id}`] || {};
       const rejected = results[i].status === 'rejected';
-      const status = rejected ? (mayBePosted(s) && s.status !== 'mined' ? 'unconfirmed' : 'failed')
+      const inFlight = (x) => Boolean(x && (x.status === 'signed' || x.status === 'sent') && x.raw);
+      const status = rejected ? (inFlight(s) || inFlight(j.steps[`approveSell:${id}`]) ? 'unconfirmed' : 'failed')
         : s.status === 'mined' ? 'mined' : s.status === 'dropped' ? 'dropped' : 'skipped';
       return { walletId: id, status, amountIn: s.amountIn || '0', received: null, error: rejected ? results[i].reason.message : null };
     });
@@ -36,6 +53,18 @@ async function sellOne(ctx, handle, { keystore, id, token, pct, to, slippageBps,
   if (handle.shouldStop()) return;
   const wallet = keystore.signer(id);
   const key = `sell:${id}`;
+  const approveKey = `approveSell:${id}`;
+  const settleApproval = async () => {
+    const out = await runStep(ctx, handle, approveKey, { wallet, kind: 'approval', tx: {} });
+    if (out && out.dropped) throw new Error(`The approval for wallet ${id} was dropped by a later check; not selling.`);
+  };
+
+  // An approval that may already be posted is settled first (resent or read back), whatever the
+  // allowance says now: left in flight it would block every later job from this wallet.
+  const prevApproval = handle.get().steps[approveKey];
+  if (prevApproval && (prevApproval.status === 'mined' || prevApproval.status === 'dropped' || mayBePosted(prevApproval))) await settleApproval();
+  if (handle.shouldStop()) return;
+
   const recorded = handle.get().steps[key];
 
   // Mined, dropped, or bytes that may be on the wire: settle what is on record, never re-sign.
@@ -43,10 +72,8 @@ async function sellOne(ctx, handle, { keystore, id, token, pct, to, slippageBps,
     await runStep(ctx, handle, key, { wallet, kind: 'trade', tx: {} });
     return;
   }
-  // A refused step is re-signed only if its hash never landed.
-  if (recorded && recorded.hash && (await ctx.read.call('eth_getTransactionReceipt', [recorded.hash]))) {
-    throw new Error(`The earlier sell for wallet ${id} (${recorded.hash}) already landed; not selling twice.`);
-  }
+  // A refused or reverted step is re-signed only if its hash never landed successfully.
+  if ((await recordLanded(ctx, handle, key)) === 'mined') return;
 
   const balanceNow = async () => (await callView(ctx.read, { to: token, iface: ERC20, fn: 'balanceOf', args: [wallet.address] }))[0];
   const bal = await balanceNow();
@@ -62,12 +89,14 @@ async function sellOne(ctx, handle, { keystore, id, token, pct, to, slippageBps,
 
   const [allowance] = await callView(ctx.read, { to: token, iface: ERC20, fn: 'allowance', args: [wallet.address, router] });
   if (allowance < amountIn) {
-    const out = await runStep(ctx, handle, `approveSell:${id}`, { wallet, kind: 'approval', tx: { ...T.buildApprove({ token, spender: router, amount: MaxUint256 }), gasLimit: T.GAS.approve } });
+    const out = await runStep(ctx, handle, approveKey, { wallet, kind: 'approval', tx: { ...T.buildApprove({ token, spender: router, amount: MaxUint256 }), gasLimit: T.GAS.approve } });
     if (out && out.dropped) throw new Error(`The approval for wallet ${id} was dropped by a later check; not selling.`);
   }
 
+  if (handle.shouldStop()) return;
   handle.update((j) => { j.steps[key] = { ...(j.steps[key] || {}), amountIn: amountIn.toString() }; });
   const attempt = async () => {
+    if (handle.shouldStop()) return null;
     const q = await T.quoteExactIn(ctx.read, router, { key: view.key, zeroForOne: T.sellDirection(view.quoteIsCurrency0), amountIn });
     const minOut = (q * BigInt(10000 - slippageBps)) / 10000n;
     if (!(minOut > 0n)) throw new Error(`The sell for wallet ${id} would have a minimum output of 0; not selling without slippage protection.`);
@@ -81,12 +110,15 @@ async function sellOne(ctx, handle, { keystore, id, token, pct, to, slippageBps,
     // Re-quote and re-sign only a stale minimum or deadline, only when nothing may have been posted.
     if (!err || !err.revert || !RETRY_REVERTS.has(err.revert.name) || err.maybeSent !== false) throw err;
     const prior = handle.get().steps[key];
-    if (prior && prior.hash && (await ctx.read.call('eth_getTransactionReceipt', [prior.hash]))) throw new Error(`The earlier sell for wallet ${id} already landed; not selling twice.`);
+    const landed = await recordLanded(ctx, handle, key);
+    if (landed === 'mined') return;
+    if (landed === 'reverted') throw new Error(`The earlier sell for wallet ${id} (${prior.hash}) was mined but reverted; press Resume to sell again.`);
     // A sell that landed unseen would have spent the balance.
     if ((await balanceNow()) < amountIn) throw new Error(`Wallet ${id} no longer holds the amount to sell; not retrying.`);
     clearStep(handle, key);
     handle.update((j) => { j.steps[key] = { amountIn: amountIn.toString() }; });
     handle.log(`Wallet ${id}: the sell was refused (${err.revert.name}); re-quoted and re-signed once.`);
+    if (handle.shouldStop()) return;
     await attempt();
   }
 }
