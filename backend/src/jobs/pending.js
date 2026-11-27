@@ -4,6 +4,23 @@ const { pendingSteps } = require('./steps');
 const DROP_CONFIRM_MS = 15_000;
 const conflict = (message) => Object.assign(new Error(message), { status: 409 });
 
+// Why Montra's /health (ctx.rpcHealth) says a send would not be taken now, or null when it
+// would: sends.enabled must be true and sends.reason null (docs 2255, facts §5.4). An
+// unreadable /health is a reason too (fail closed).
+function sendsClosedReason(health) {
+  const sends = health && health.sends;
+  if (health && health.ok && sends && sends.enabled === true && !sends.reason) return null;
+  return (sends && sends.reason) || (health && health.reason) || 'sends are switched off';
+}
+
+// The route-level gate before a fund, sweep or sell starts or resumes: a plain 409, nothing signed.
+async function assertSendsOpen(ctx) {
+  let health = null;
+  try { health = await ctx.rpcHealth(); } catch (err) { health = { ok: false, sends: null, reason: err.message }; }
+  const why = sendsClosedReason(health);
+  if (why) throw conflict(`The Montra RPC is not accepting sends right now (${why}). Nothing was started; try again once its /health shows sends enabled.`);
+}
+
 /**
  * Refuse to start a new send from `accounts` while an earlier job still has a
  * signed/sent transaction (with raw) from one of them that may yet land.
@@ -56,4 +73,4 @@ async function assertNoPendingSends(ctx, user, accounts) {
   if (blockers.length) throw conflict(blockers[0]);
 }
 
-module.exports = { assertNoPendingSends, DROP_CONFIRM_MS };
+module.exports = { assertNoPendingSends, assertSendsOpen, sendsClosedReason, DROP_CONFIRM_MS };

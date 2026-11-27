@@ -365,6 +365,22 @@ test('maybeSent is false for a first send refused before posting (gas-low), and 
   await assert.rejects(busy.sender.send({ wallet: busy.wallet, tx: { to: TO, gasLimit: 21000n } }), (e) => e instanceof SendError && e.action === 'exhausted' && e.maybeSent === false);
 });
 
+test('a bare -32003 (sending switched off) on a first send is refused with maybeSent false; on a resend it stays maybe-sent', async () => {
+  const off = () => { throw new RpcError({ code: -32003, message: 'sending is switched off' }); };
+  const { sender, sent, wallet } = setup({ sendHandler: off });
+  await assert.rejects(sender.send({ wallet, tx: { to: TO, gasLimit: 21000n } }), (e) => e instanceof SendError && e.action === 'off' && e.code === 'off' && e.maybeSent === false);
+  assert.equal(sent.length, 1, 'not retried');
+  const again = setup({ sendHandler: off, lookup: () => null });
+  await assert.rejects(again.sender.resend({ address: wallet.address, raw: '0x02', hash: '0xh', nonce: 0 }), (e) => e instanceof SendError && e.action === 'off' && e.maybeSent === true);
+});
+
+test('fee-low with a need at or under the cap re-signs identical bytes until exhausted, with maybeSent false', async () => {
+  // Base 0.5 gwei: the cap is 1 gwei; a need of 0.9 gwei changes nothing, so the bytes never change.
+  const { sender, sent, wallet } = setup({ sendHandler: () => { throw refuse({ montra: 'fee-low', need: '900000000' }, -32000); } });
+  await assert.rejects(sender.send({ wallet, tx: { to: TO, gasLimit: 21000n } }), (e) => e instanceof SendError && e.action === 'exhausted' && e.maybeSent === false);
+  assert.equal(new Set(sent).size, 1);
+});
+
 test('an unrecognised failure (HTTP 504, HTTP 502, -32603 with no data) may have been posted: maybeSent true', async () => {
   for (const err of [new RpcError({ code: 504, message: 'HTTP 504' }), new RpcError({ code: 502, message: 'HTTP 502' }), new RpcError({ code: -32603, message: 'internal error' })]) {
     const { sender, wallet } = setup({ sendHandler: () => { throw err; } });

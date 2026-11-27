@@ -41,7 +41,9 @@ const H = { 'content-type': 'application/json', 'x-api-key': 'k' };
 const post = (base, p, body, headers = H) => fetch(`${base}${p}`, { method: 'POST', headers, body: JSON.stringify(body) });
 const until = async (fn) => { for (let i = 0; i < 100; i += 1) { if (await fn()) return; await new Promise((r) => setTimeout(r, 10)); } throw new Error('timed out'); };
 
-function makeCtx({ dryRun = true, count = 0 } = {}) {
+const OPEN = { ok: true, sends: { enabled: true, reason: null, retryAfter: null }, route: 'direct', reason: null };
+
+function makeCtx({ dryRun = true, count = 0, health = OPEN } = {}) {
   const clock = () => 1_000_000_000_000;
   const jobs = createJobStore({ dir: fs.mkdtempSync(path.join(dir, 'jobs-')), now: clock });
   const sends = [];
@@ -49,6 +51,7 @@ function makeCtx({ dryRun = true, count = 0 } = {}) {
     sends,
     config: { dryRun, chainId: 99901, apiKey: 'k', maxWallets: 25, defaultSlippageBps: 300 },
     now: clock,
+    rpcHealth: async () => health,
     jobs,
     runner: createRunner({ store: jobs, now: clock }),
     montra: { addresses: async () => ({ router: '0x00000000000000000000000000000000000000d1', lens: '0x00000000000000000000000000000000000000d2' }) },
@@ -133,4 +136,25 @@ test('a new sell is refused (409) while an earlier sell from the same wallet may
     // a different wallet is not blocked
     assert.equal((await post(base, '/api/sell', body({ walletIds: [B2.id] }))).status, 200);
   });
+});
+
+test('sell start and resume are refused 409 while Montra is not accepting sends, and nothing is sent', async () => {
+  for (const health of [
+    { ok: true, sends: { enabled: false, reason: 'off', retryAfter: null }, route: null, reason: 'off' },
+    { ok: true, sends: { enabled: true, reason: 'budget-spent', retryAfter: 60 }, route: null, reason: 'budget-spent' },
+    { ok: false, sends: null, route: null, reason: 'fetch failed' },
+  ]) {
+    const ctx = makeCtx({ health });
+    const old = ctx.jobs.create('default', 'sell', { token: TOKEN, walletIds: [B1.id], pct: 5, recipient: 'dev', slippageBps: 100, dryRun: true });
+    ctx.jobs.update('default', old.id, (j) => { j.status = 'failed'; });
+    await withServer(ctx, async (base) => {
+      for (const r of [await post(base, '/api/sell', body()), await post(base, `/api/sell/${old.id}/resume`, {})]) {
+        assert.equal(r.status, 409, JSON.stringify(health));
+        assert.match((await r.json()).error, /not accepting sends/);
+      }
+      assert.deepEqual(ctx.sends, []);
+      assert.equal(ctx.jobs.get('default', old.id).status, 'failed');
+      assert.equal(ctx.jobs.list('default', { type: 'sell' }).length, 1);
+    });
+  }
 });

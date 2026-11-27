@@ -5,7 +5,7 @@ const { requireApiKey } = require('../middleware/auth');
 const { keystoreFor } = require('../wallets/keystore');
 const T = require('../montra/trade');
 const { runSell } = require('../jobs/sell');
-const { assertNoPendingSends } = require('../jobs/pending');
+const { assertNoPendingSends, assertSendsOpen } = require('../jobs/pending');
 const { publicJob, assertSameMode } = require('./jobView');
 
 const MAX_SLIPPAGE_BPS = 5000;
@@ -43,6 +43,7 @@ module.exports = function sellRoutes(ctx) {
       const { lens } = await ctx.montra.addresses();
       try { await T.tokenView(ctx.read, lens, tokenAddr); } catch { throw badRequest(`${tokenAddr} is not a Montra token`); }
       const accounts = wallets.map((w) => w.address);
+      await assertSendsOpen(ctx);
       await assertNoPendingSends(ctx, req.user.id, accounts);
       const job = ctx.jobs.create(req.user.id, 'sell', { token: tokenAddr, walletIds: wallets.map((w) => w.id), pct, recipient, slippageBps, dryRun: Boolean(ctx.config.dryRun) });
       assertSameMode(ctx, job);
@@ -52,10 +53,11 @@ module.exports = function sellRoutes(ctx) {
 
   r.get('/sell/:id', (req, res, next) => { try { res.json({ job: publicJob(jobFor(req)) }); } catch (e) { next(e); } });
   r.post('/sell/:id/stop', requireApiKey, (req, res, next) => { try { jobFor(req); ctx.runner.stop(req.user.id, req.params.id); res.json({ ok: true }); } catch (e) { next(e); } });
-  r.post('/sell/:id/resume', requireApiKey, (req, res, next) => {
+  r.post('/sell/:id/resume', requireApiKey, async (req, res, next) => {
     try {
       const job = jobFor(req);
       assertSameMode(ctx, job);
+      await assertSendsOpen(ctx);
       const ks = keystoreFor(req.user.id);
       const byId = new Map([ks.devWallet(), ...ks.bundleWallets()].map((w) => [w.id, w.address]));
       const accounts = job.data.walletIds.map((id) => byId.get(id)).filter(Boolean);

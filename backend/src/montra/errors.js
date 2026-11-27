@@ -121,6 +121,12 @@ function explainRefusalUnsafe(err) {
   }
   const revert = decodeRevert(data);
   if (revert) return { action: 'revert', code: code || 'revert', revert, message: revert.message };
+  // Docs 2218: "While sending is switched off, every send answers -32003." With no data.montra
+  // (scope, the other -32003, has one) it is that answer, and like every refusal but not-posted
+  // it sent nothing. Never unknown, which is read as "may have been posted".
+  if (err && err.code === -32003 && !code) {
+    return { action: 'off', code: 'off', message: 'Montra has sending switched off (-32003); nothing was sent. Press Resume once its /health shows sends enabled.' };
+  }
   return { action: 'unknown', code, message: (err && err.message) || 'Unknown RPC error' };
 }
 

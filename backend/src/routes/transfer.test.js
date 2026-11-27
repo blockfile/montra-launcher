@@ -32,13 +32,16 @@ const H = { 'content-type': 'application/json', 'x-api-key': 'k' };
 const post = (base, p, body, headers = H) => fetch(`${base}${p}`, { method: 'POST', headers, body: JSON.stringify(body) });
 const until = async (fn) => { for (let i = 0; i < 100; i += 1) { if (await fn()) return; await new Promise((r) => setTimeout(r, 10)); } throw new Error('timed out'); };
 
-function makeCtx({ dryRun = true, clock = () => 1_000_000_000_000, receipt = null, count = 0 } = {}) {
+const OPEN = { ok: true, sends: { enabled: true, reason: null, retryAfter: null }, route: 'direct', reason: null };
+
+function makeCtx({ dryRun = true, clock = () => 1_000_000_000_000, receipt = null, count = 0, health = OPEN } = {}) {
   const jobs = createJobStore({ dir: fs.mkdtempSync(path.join(dir, 'jobs-')), now: clock });
   const sends = [];
   return {
     sends,
     config: { dryRun, chainId: 99901, apiKey: 'k', maxWallets: 25 },
     now: clock,
+    rpcHealth: async () => health,
     jobs,
     runner: createRunner({ store: jobs, now: clock }),
     montra: { addresses: async () => ({ router: '0x00000000000000000000000000000000000000d1' }) },
@@ -264,6 +267,39 @@ test('sweep stop is 200, and the wrong type or an unknown job is 404', async () 
     assert.equal((await post(base, `/api/transfer/sweep/${fund.id}/stop`, {})).status, 404);
     assert.equal((await post(base, '/api/transfer/sweep/missing/stop', {})).status, 404);
   });
+});
+
+// Montra's /health says whether a send would be taken now (docs 2255). Sends off, a reason, or an
+// unreadable /health: nothing is started or resumed, so no step is signed into a refusal.
+const CLOSED = [
+  { ok: true, sends: { enabled: false, reason: 'off', retryAfter: null }, route: null, reason: 'off' },
+  { ok: true, sends: { enabled: true, reason: 'inbox-stalled', retryAfter: null }, route: null, reason: 'inbox-stalled' },
+  { ok: false, sends: null, route: null, reason: 'fetch failed' },
+];
+
+test('fund and sweep, start and resume, are refused 409 while Montra is not accepting sends, and nothing is sent', async () => {
+  for (const health of CLOSED) {
+    const ctx = makeCtx({ health });
+    await withServer(ctx, async (base) => {
+      const fundJob = ctx.jobs.create('default', 'fund', { quote: '0x0000000000000000000000000000000000000000', mode: 'exact', targets: [], dryRun: true });
+      ctx.jobs.update('default', fundJob.id, (j) => { j.status = 'failed'; });
+      const sweepJob = ctx.jobs.create('default', 'sweep', { walletIds: [B1.id], tokens: [], dryRun: true });
+      ctx.jobs.update('default', sweepJob.id, (j) => { j.status = 'failed'; });
+      for (const r of [
+        await fund1(base),
+        await sweep(base, { walletIds: [B1.id] }),
+        await post(base, `/api/transfer/fund/${fundJob.id}/resume`, {}),
+        await post(base, `/api/transfer/sweep/${sweepJob.id}/resume`, {}),
+      ]) {
+        assert.equal(r.status, 409, JSON.stringify(health));
+        assert.match((await r.json()).error, /not accepting sends/);
+      }
+      assert.equal(ctx.sends.length, 0);
+      assert.equal(ctx.jobs.get('default', fundJob.id).status, 'failed');
+      assert.equal(ctx.jobs.get('default', sweepJob.id).status, 'failed');
+      assert.equal(ctx.jobs.list('default').length, 2, 'no new job was created');
+    });
+  }
 });
 
 test('sweep resume refuses a job created in the other DRY_RUN mode with 409', async () => {

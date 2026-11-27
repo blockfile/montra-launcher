@@ -13,6 +13,7 @@ const T = require('../montra/trade');
 const { waitForWindowEnd } = require('../montra/antisnipe');
 const { feeFields } = require('../send/fees');
 const { runStep, clearStep } = require('./steps');
+const { sendsClosedReason } = require('./pending');
 const { pctOfSupply, capFirstBuyTokens } = require('../../../shared/supplyShare');
 const { formatUnits } = require('../../../shared/units');
 
@@ -108,12 +109,8 @@ async function assertUnchanged(ctx, plan) {
 }
 
 async function assertSendsOpen(ctx) {
-  const health = await ctx.rpcHealth();
-  const sends = health && health.sends;
-  if (!health || !health.ok || !sends || sends.enabled !== true || sends.reason) {
-    const why = (sends && sends.reason) || (health && health.reason) || 'sends are switched off';
-    throw new Error(`The Montra RPC is not accepting sends right now (${why}). Nothing was signed; press Resume once it is.`);
-  }
+  const why = sendsClosedReason(await ctx.rpcHealth());
+  if (why) throw new Error(`The Montra RPC is not accepting sends right now (${why}). Nothing was signed; press Resume once it is.`);
 }
 
 function simReason(err) {

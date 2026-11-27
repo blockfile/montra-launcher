@@ -1,6 +1,10 @@
 'use strict';
 
-const REFUSED = new Set(['permanent', 'revert', 'funds', 'barred']);
+// Failures that, with maybeSent false, prove these bytes never left (docs 2218: but for
+// not-posted, a refused send sent nothing). 'exhausted' is a send that gave up after repeated
+// wait refusals; 'never-resend' is nonce-pending answered to bytes never posted; 'off' is a
+// bare -32003, sending switched off. 'unknown' is never here: it may have been posted.
+const REFUSED = new Set(['permanent', 'revert', 'funds', 'barred', 'exhausted', 'never-resend', 'off']);
 
 function stepPersist(handle, key, meta = {}) {
   return async (rec) => {

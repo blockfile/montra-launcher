@@ -28,6 +28,18 @@ test('not-posted means reconcile before anything else', () => {
   assert.equal(explainRefusal(refusal({ montra: 'not-posted' })).action, 'reconcile');
 });
 
+test('a bare -32003 (sending switched off, docs 2218) is a definitive refusal, not unknown', () => {
+  for (const data of [undefined, null, {}, { other: 1 }]) {
+    const r = explainRefusal(new RpcError({ code: -32003, message: 'sending is off', data }));
+    assert.equal(r.action, 'off', JSON.stringify(data));
+    assert.equal(r.code, 'off');
+  }
+  // -32003 with data.montra is still read by its code: scope stays permanent.
+  assert.equal(explainRefusal(new RpcError({ code: -32003, data: { montra: 'scope' } })).action, 'permanent');
+  // Other codes with no data stay unknown (maybe posted).
+  assert.equal(explainRefusal(new RpcError({ code: -32603, message: 'internal error' })).action, 'unknown');
+});
+
 test('fee-low carries the fee needed', () => {
   const r = explainRefusal(refusal({ montra: 'fee-low', need: '0x77359400' }));
   assert.equal(r.action, 'raise-fee');

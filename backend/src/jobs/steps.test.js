@@ -168,13 +168,40 @@ test('runStep on a refused step sends fresh', async () => {
   assert.deepEqual(calls, ['send']);
 });
 
-test('unknown, exhausted and never-resend failures leave the step pending, never refused', async () => {
-  for (const action of ['unknown', 'exhausted', 'never-resend']) {
-    const ctx = { sender: { send: async (o) => { await o.persist({ status: 'signed', raw: '0xr', hash: '0xh', nonce: 3 }); throw sendErr({ action, maybeSent: false }); } } };
+// Docs 2218: but for not-posted, a refused send sent nothing. A send that gave up after
+// repeated wait refusals (exhausted), a nonce-pending answer to bytes never posted, and a
+// bare -32003 (sending switched off) all mean these bytes never left: refused, not pending.
+test('exhausted, never-resend and off failures with maybeSent false mark the step refused', async () => {
+  for (const action of ['exhausted', 'never-resend', 'off']) {
+    const ctx = { sender: { send: async (o) => { await o.persist({ status: 'signed', raw: '0xr', hash: '0xh', nonce: 3 }); throw sendErr({ action, code: action, maybeSent: false }); } } };
     const job = { steps: {} };
     await assert.rejects(runStep(ctx, { get: () => job, update: (m) => m(job) }, 'k', { wallet: { address: '0xa' }, tx: {}, kind: 'transfer' }));
-    assert.equal(job.steps.k.status, 'signed', action);
-    assert.ok(job.steps.k.raw, action);
+    assert.equal(job.steps.k.status, 'refused', action);
+    assert.equal(job.steps.k.hash, '0xh', action);
+    assert.equal(job.steps.k.code, action);
+  }
+});
+
+test('an unknown failure leaves the step pending, never refused, even with maybeSent false', async () => {
+  const ctx = { sender: { send: async (o) => { await o.persist({ status: 'signed', raw: '0xr', hash: '0xh', nonce: 3 }); throw sendErr({ action: 'unknown', maybeSent: false }); } } };
+  const job = { steps: {} };
+  await assert.rejects(runStep(ctx, { get: () => job, update: (m) => m(job) }, 'k', { wallet: { address: '0xa' }, tx: {}, kind: 'transfer' }));
+  assert.equal(job.steps.k.status, 'signed');
+  assert.ok(job.steps.k.raw);
+});
+
+test('nothing is ever marked refused when maybeSent is true, whatever the action', async () => {
+  for (const action of ['exhausted', 'never-resend', 'off', 'permanent', 'revert', 'funds', 'barred', 'unknown']) {
+    const ctx = { sender: {
+      send: async (o) => { await o.persist({ status: 'signed', raw: '0xr', hash: '0xh', nonce: 3 }); throw sendErr({ action, maybeSent: true }); },
+      resend: async () => { throw sendErr({ action, maybeSent: true }); },
+    } };
+    const fresh = { steps: {} };
+    await assert.rejects(runStep(ctx, { get: () => fresh, update: (m) => m(fresh) }, 'k', { wallet: { address: '0xa' }, tx: {}, kind: 'transfer' }));
+    assert.equal(fresh.steps.k.status, 'signed', action);
+    const resent = { steps: { k: { status: 'sent', raw: '0xr', hash: '0xh', nonce: 3 } } };
+    await assert.rejects(runStep(ctx, { get: () => resent, update: (m) => m(resent) }, 'k', { wallet: { address: '0xa' }, tx: {}, kind: 'transfer' }));
+    assert.equal(resent.steps.k.status, 'sent', action);
   }
 });
 

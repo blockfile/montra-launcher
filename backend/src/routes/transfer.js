@@ -8,7 +8,7 @@ const { HYPE, ERC20 } = require('../montra/abi');
 const { callView } = require('../montra/call');
 const { runFund } = require('../jobs/fund');
 const { runSweep } = require('../jobs/sweep');
-const { assertNoPendingSends } = require('../jobs/pending');
+const { assertNoPendingSends, assertSendsOpen } = require('../jobs/pending');
 const { publicJob, assertSameMode } = require('./jobView');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -50,6 +50,7 @@ module.exports = function transferRoutes(ctx) {
         } catch (e) { throw badRequest(`${w.label || w.address}: ${e.message}`); }
       });
       const dev = ks.devWallet();
+      await assertSendsOpen(ctx);
       // An earlier job that failed unconfirmed is not running, so the runner lock
       // does not see it, and balances cannot see a transfer still in the inbox.
       await assertNoPendingSends(ctx, req.user.id, [dev.address, ...parsed.map((p) => p.address)]);
@@ -62,10 +63,11 @@ module.exports = function transferRoutes(ctx) {
 
   r.get('/transfer/fund/:id', (req, res, next) => { try { res.json({ job: publicJob(jobFor(req, 'fund')) }); } catch (e) { next(e); } });
   r.post('/transfer/fund/:id/stop', requireApiKey, (req, res, next) => { try { jobFor(req, 'fund'); ctx.runner.stop(req.user.id, req.params.id); res.json({ ok: true }); } catch (e) { next(e); } });
-  r.post('/transfer/fund/:id/resume', requireApiKey, (req, res, next) => {
+  r.post('/transfer/fund/:id/resume', requireApiKey, async (req, res, next) => {
     try {
       const job = jobFor(req, 'fund');
       assertSameMode(ctx, job);
+      await assertSendsOpen(ctx);
       const ks = keystoreFor(req.user.id);
       const started = start(req, job, [ks.devWallet().address, ...job.data.targets.map((t) => t.address)], (h) => runFund(ctx, h, { keystore: ks }));
       res.json({ job: publicJob(started) });
@@ -95,6 +97,7 @@ module.exports = function transferRoutes(ctx) {
         if (a !== HYPE && !tokens.includes(a)) tokens.push(a);
       }
       const accounts = wallets.map((w) => w.address);
+      await assertSendsOpen(ctx);
       await assertNoPendingSends(ctx, req.user.id, accounts);
       const job = ctx.jobs.create(req.user.id, 'sweep', { walletIds: wallets.map((w) => w.id), tokens, dryRun: Boolean(ctx.config.dryRun) });
       assertSameMode(ctx, job);
@@ -105,10 +108,11 @@ module.exports = function transferRoutes(ctx) {
 
   r.get('/transfer/sweep/:id', (req, res, next) => { try { res.json({ job: publicJob(jobFor(req, 'sweep')) }); } catch (e) { next(e); } });
   r.post('/transfer/sweep/:id/stop', requireApiKey, (req, res, next) => { try { jobFor(req, 'sweep'); ctx.runner.stop(req.user.id, req.params.id); res.json({ ok: true }); } catch (e) { next(e); } });
-  r.post('/transfer/sweep/:id/resume', requireApiKey, (req, res, next) => {
+  r.post('/transfer/sweep/:id/resume', requireApiKey, async (req, res, next) => {
     try {
       const job = jobFor(req, 'sweep');
       assertSameMode(ctx, job);
+      await assertSendsOpen(ctx);
       const ks = keystoreFor(req.user.id);
       const byId = new Map(ks.bundleWallets().map((w) => [w.id, w.address]));
       const accounts = job.data.walletIds.map((id) => byId.get(id)).filter(Boolean);
