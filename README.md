@@ -76,7 +76,7 @@ An earlier job signed a transaction from that wallet, and the console cannot yet
 
 Work through these in order.
 
-1. **Resume that job, by its id.** Open **Recent jobs** (on both pages), find the id from the message and press **Resume**. Resume checks whether the transaction landed, and records it if it did. Otherwise it sends the same signed bytes again. It never signs a second transaction for a step that may still land; the one exception is a trade that provably cannot land any more (step 2). A step marked `dropped` is skipped. Without the console, use `curl -X POST -H "x-api-key: $API_KEY" http://127.0.0.1:3100/api/<path>/<id>/resume`, where `<path>` is `transfer/fund`, `transfer/sweep`, `sell` or `launch`.
+1. **Resume that job, by its id.** Open **Recent jobs** (on both pages), find the id from the message and press **Resume**. Resume checks whether the transaction landed, and records it if it did. Otherwise it sends the same signed bytes again. It never signs a second transaction for the same step, except for a trade that can only revert (step 2), which is re-quoted and signed fresh. A step marked `dropped` is skipped. Without the console, use `curl -X POST -H "x-api-key: $API_KEY" http://127.0.0.1:3100/api/<path>/<id>/resume`, where `<path>` is `transfer/fund`, `transfer/sweep`, `sell` or `launch`.
 2. **For a trade (a buy or a sell), wait for its deadline.** A buy carries a deadline 300 s after the block it was priced at, and a sell 20 s. The 409 for a trade gives the deadline as a block time. A trade counts as dead only when all of these hold, on two checks at least 15 s apart:
    - the latest block is past its deadline;
    - the wallet's nonce count at that same block shows the trade's nonce still unused;

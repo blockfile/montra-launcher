@@ -193,7 +193,9 @@ export default function LaunchResult({ step, jobId, onToken, report }) {
                 Resume
               </Busy>
               <span className="hint">
-                Resume checks what landed and resends the same signed transactions; it never signs a second launch.
+                Resume first checks what landed. A transaction that may still be on its way is resent as the same signed bytes, and a second
+                launch is never signed. A buy past its deadline, with no receipt and its nonce still unused, can only revert: it is re-quoted
+                and signed fresh. Steps marked dropped are skipped and never sent again.
               </span>
             </div>
           )}
