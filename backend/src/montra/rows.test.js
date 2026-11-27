@@ -66,7 +66,7 @@ const row = (o) => ({ id: 0, quote: HYPE, totalFeePips: 10000, tierPct: 1, windo
 
 test('findRow refuses duplicates instead of taking the first', () => {
   const menu = [row({ id: 3 }), row({ id: 7 })];
-  assert.throws(() => findRow(menu, { quote: HYPE, tierPct: 1, windowSec: 0 }), /several rows.*ids 3, 7); refusing to guess/);
+  assert.throws(() => findRow(menu, { quote: HYPE, tierPct: 1, windowSec: 0 }), /several rows.*ids 3, 7\); refusing to guess/);
 });
 
 test('findRow ignores an enabled row that does not exist', () => {
