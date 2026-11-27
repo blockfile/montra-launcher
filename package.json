@@ -17,7 +17,7 @@
     "archive:list": "npm run archive:list --workspace backend --",
     "archive:restore": "npm run archive:restore --workspace backend --",
     "archive:purge": "npm run archive:purge --workspace backend --",
-    "check:live": "npm run check:live --workspace backend"
+    "check:live": "npm run check:live --workspace backend --"
   },
   "engines": { "node": ">=20" },
   "devDependencies": { "concurrently": "^9.1.2" }
