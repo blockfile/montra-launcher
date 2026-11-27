@@ -70,7 +70,8 @@ async function runStep(ctx, handle, key, { wallet, tx, kind = 'trade', priority 
     if (err && err.name === 'SendError' && err.maybeSent === false && REFUSED.has(err.action)) {
       handle.update((job) => {
         const cur = job.steps[key];
-        if (cur) { cur.status = 'refused'; cur.refusedAt = Date.now(); cur.code = err.code; }
+        // The action stands in for a code Montra did not give (exhausted, off), so the step says why.
+        if (cur) { cur.status = 'refused'; cur.refusedAt = Date.now(); cur.code = err.code || err.action; }
       });
     }
     throw err;
