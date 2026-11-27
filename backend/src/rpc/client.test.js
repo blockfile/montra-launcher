@@ -75,3 +75,27 @@ test('a batch containing a send is never retried by the client', async () => {
   await assert.rejects(rpc.batch([{ method: 'eth_chainId', params: [] }, { method: 'eth_sendRawTransaction', params: ['0x00'] }]));
   assert.equal(n, 1);
 });
+
+test('a whole-batch rate-limit error object is retried, not read as missing responses', async () => {
+  const clock = fakeClock();
+  let n = 0;
+  const f = fakeFetch([(url, init) => {
+    n += 1;
+    if (n === 1) return { json: { jsonrpc: '2.0', id: null, error: { code: -32005, message: 'limited', data: { montra: 'limit', retryAfter: 2 } } } };
+    const body = JSON.parse(init.body);
+    return { json: body.map((b, i) => ({ jsonrpc: '2.0', id: b.id, result: `r${i}` })) };
+  }]);
+  const rpc = createRpc({ url: 'https://x.invalid', fetchImpl: f, sleep: clock.sleep });
+  const t0 = clock.now();
+  const out = await rpc.batch([{ method: 'a', params: [] }, { method: 'b', params: [] }]);
+  assert.equal(n, 2);
+  assert.ok(clock.now() - t0 >= 2000);
+  assert.equal(out[0].result, 'r0');
+  assert.equal(out[1].result, 'r1');
+});
+
+test('a whole-batch non-rate-limit error object rejects with its own code and data', async () => {
+  const f = fakeFetch([() => ({ json: { jsonrpc: '2.0', id: null, error: { code: -32600, message: 'invalid request', data: { why: 'shape' } } } })]);
+  const rpc = createRpc({ url: 'https://x.invalid', fetchImpl: f });
+  await assert.rejects(rpc.batch([{ method: 'a', params: [] }]), (e) => e instanceof RpcError && e.code === -32600 && e.data.why === 'shape');
+});

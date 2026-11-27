@@ -79,7 +79,12 @@ function createRpc({ url, fetchImpl = globalThis.fetch, sleep = defaultSleep, ma
       try {
         const body = requests.map((r) => ({ jsonrpc: '2.0', id: ++nextId, method: r.method, params: r.params || [] }));
         const out = await post(body);
-        const byId = new Map((Array.isArray(out) ? out : [out]).map((o) => [o.id, o]));
+        if (!Array.isArray(out)) {
+          // The server answered the whole batch with one error object (for example a rate limit).
+          if (out && out.error) throw new RpcError(out.error);
+          throw new RpcError({ code: -32603, message: 'non-array batch response' });
+        }
+        const byId = new Map(out.map((o) => [o.id, o]));
         return body.map((b) => {
           const o = byId.get(b.id);
           if (!o) return { error: new RpcError({ code: -32603, message: 'missing batch response' }) };
