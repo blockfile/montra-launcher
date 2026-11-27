@@ -67,3 +67,11 @@ test('batch returns per-request results and errors in order', async () => {
   assert.ok(out[1].error instanceof RpcError);
   assert.equal(out[2].result, 'r2');
 });
+
+test('a batch containing a send is never retried by the client', async () => {
+  let n = 0;
+  const f = fakeFetch([() => { n += 1; return { status: 429, json: {} }; }]);
+  const rpc = createRpc({ url: 'https://x.invalid', fetchImpl: f, sleep: async () => {} });
+  await assert.rejects(rpc.batch([{ method: 'eth_chainId', params: [] }, { method: 'eth_sendRawTransaction', params: ['0x00'] }]));
+  assert.equal(n, 1);
+});

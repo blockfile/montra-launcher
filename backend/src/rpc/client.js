@@ -86,7 +86,8 @@ function createRpc({ url, fetchImpl = globalThis.fetch, sleep = defaultSleep, ma
           return o.error ? { error: new RpcError(o.error) } : { result: o.result };
         });
       } catch (err) {
-        if (!isRateLimit(err) || attempt >= maxReadRetries) throw err;
+        const hasSend = requests.some((r) => SEND_METHODS.has(r.method));
+        if (hasSend || !isRateLimit(err) || attempt >= maxReadRetries) throw err;
         await sleep(backoffMs(err, attempt));
       }
     }
