@@ -1,0 +1,39 @@
+'use strict';
+const { getAddress } = require('ethers');
+const { FACTORY } = require('./abi');
+const { callView, callMany } = require('./call');
+
+// Field names: docs/research/implementation-facts.md §1.2 and §3. Rename here only.
+function normalizeRow(id, cfg) {
+  const startPips = Number(cfg.earlyBuyFeeStartPips);
+  const seconds = Number(cfg.earlyBuyFeeWindow);
+  const totalFeePips = Number(cfg.totalFeePips);
+  return {
+    id,
+    quote: getAddress(cfg.quote),
+    totalFeePips,
+    tierPct: totalFeePips / 10000,
+    window: seconds > 0 ? { startPips, seconds } : null,
+    enabled: Boolean(cfg.enabled),
+    moduleSetId: Number(cfg.moduleSetId),
+  };
+}
+
+async function loadMenu(rpc, factory) {
+  const [count] = await callView(rpc, { to: factory, iface: FACTORY, fn: 'configCount' });
+  const n = Number(count);
+  const results = await callMany(rpc, Array.from({ length: n }, (_, i) => ({ to: factory, iface: FACTORY, fn: 'getConfig', args: [i] })));
+  return results.map((r, i) => normalizeRow(i, r[0]));
+}
+
+function findRow(menu, { quote, tierPct, windowSec = 0 }) {
+  const q = getAddress(quote);
+  return menu.find((r) => r.enabled && r.quote === q && r.tierPct === tierPct && (r.window ? r.window.seconds : 0) === windowSec) || null;
+}
+
+async function getModuleSet(rpc, factory, moduleSetId) {
+  const [set] = await callView(rpc, { to: factory, iface: FACTORY, fn: 'getModuleSet', args: [moduleSetId] });
+  return { hook: getAddress(set.hook), tokenMaster: getAddress(set.tokenMaster), splitterMaster: getAddress(set.splitterMaster) };
+}
+
+module.exports = { loadMenu, findRow, normalizeRow, getModuleSet };
