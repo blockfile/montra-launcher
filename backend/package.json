@@ -1,0 +1,25 @@
+{
+  "name": "montra-launcher-backend",
+  "version": "0.1.0",
+  "private": true,
+  "type": "commonjs",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "dev": "node --watch server.js",
+    "test": "node --test \"src/**/*.test.js\" \"test/**/*.test.js\" \"../shared/*.test.js\"",
+    "user:add": "node scripts/user.js add",
+    "user:list": "node scripts/user.js list",
+    "user:remove": "node scripts/user.js remove",
+    "archive:list": "node scripts/archive.js list",
+    "archive:restore": "node scripts/archive.js restore",
+    "archive:purge": "node scripts/archive.js purge",
+    "check:live": "node scripts/check-live.js"
+  },
+  "engines": { "node": ">=20" },
+  "dependencies": {
+    "dotenv": "^16.4.7",
+    "ethers": "^6.13.5",
+    "express": "^4.21.2"
+  }
+}
