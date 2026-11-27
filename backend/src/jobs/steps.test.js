@@ -83,6 +83,29 @@ test('runStep skips mined, resends pending, sends fresh', async () => {
   assert.ok(job.steps.new.minedAt > 0);
 });
 
+test('runStep calls onPersist after each record is stored, for sends and resends', async () => {
+  const seen = [];
+  const job = { steps: { half: { status: 'sent', raw: '0xraw', hash: '0xb', nonce: 3 } } };
+  const handle = { get: () => job, update: (m) => m(job) };
+  const ctx = { sender: {
+    send: async (o) => {
+      await o.persist({ status: 'signed', hash: '0xh', nonce: 1, raw: '0xr' });
+      await o.persist({ status: 'mined', hash: '0xh', nonce: 1, raw: '0xr', receipt: { blockNumber: '0x1', gasUsed: '0x1' } });
+      return { hash: '0xh' };
+    },
+    resend: async (o) => { await o.persist({ status: 'mined', hash: o.hash, nonce: o.nonce, raw: o.raw }); return { hash: o.hash }; },
+  } };
+  const wallet = { address: '0x00000000000000000000000000000000000000a1' };
+  // When onPersist runs, the record is already in the job.
+  const onPersist = (rec) => seen.push([rec.status, job.steps[rec.hash === '0xb' ? 'half' : 'new'].status]);
+  await runStep(ctx, handle, 'new', { wallet, tx: {}, onPersist });
+  await runStep(ctx, handle, 'half', { wallet, tx: {}, onPersist });
+  assert.deepEqual(seen, [['signed', 'signed'], ['mined', 'mined'], ['mined', 'mined']]);
+  // A listener that throws never breaks the send.
+  await runStep(ctx, handle, 'other', { wallet, tx: {}, onPersist: () => { throw new Error('listener'); } });
+  assert.equal(job.steps.other.status, 'mined');
+});
+
 test('a dry-run step (no raw) is sent fresh, never resent', async () => {
   const calls = [];
   const ctx = { sender: { send: async () => { calls.push('send'); return {}; }, resend: async () => { calls.push('resend'); } } };

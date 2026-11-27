@@ -12,6 +12,7 @@ const L = require('../montra/launch');
 const T = require('../montra/trade');
 const { FACTORY, POOL_MANAGER, LENS, ROUTER, REGISTRY: REGISTRY_ABI, ERC20, HYPE } = require('../montra/abi');
 const { SendError } = require('../send/sender');
+const { RpcError } = require('../rpc/client');
 const { pctOfSupply } = require('../../../shared/supplyShare');
 const { overlayRpc } = require('../../test/helpers/fakeRpc');
 const { ethCallHandler } = require('../../test/helpers/ethCall');
@@ -53,7 +54,7 @@ const isSim = (c) => c.method === 'eth_call' && c.params[0].data && c.params[0].
   && FACTORY.decodeFunctionData('launch', c.params[0].data)[0].firstBuyMinOut !== MaxUint256;
 const swapOf = (s) => ROUTER.decodeFunctionData('swapExactIn', s.tx.data)[0];
 
-function poolView(key, quoteIsCurrency0) {
+function poolView(key, quoteIsCurrency0, earlyBuyFeeUntil = 0) {
   const out = LENS.getFunction('tokenView').outputs[0];
   const fill = (p) => (p.baseType === 'tuple' ? p.components.map(fill) : p.baseType === 'bool' ? false : p.baseType === 'address' ? HYPE : 0n);
   const view = fill(out);
@@ -62,6 +63,7 @@ function poolView(key, quoteIsCurrency0) {
   const cfgType = out.components[at('config')];
   const cfgVals = fill(cfgType);
   cfgVals[cfgType.components.findIndex((c) => c.name === 'quoteIsCurrency0')] = quoteIsCurrency0;
+  cfgVals[cfgType.components.findIndex((c) => c.name === 'earlyBuyFeeUntil')] = BigInt(earlyBuyFeeUntil);
   view[at('config')] = cfgVals;
   return view;
 }
@@ -95,13 +97,19 @@ async function launchSetup(o = {}) {
   const quotes = []; // { tag, amountIn, out }
   const schedules = [];
   const tokenApprovals = [];
+  const scheduled = []; // the order buys reach the scheduler (right after their 'signed' record)
+  const staleTags = []; // block tags of stale 'latest' answers handed out
+  const views = { n: 0 };
+  let staleLeft = o.staleAfterView || 0;
   const outFor = (x) => (o.quoteOut ? o.quoteOut(x, chain) : POOL(chain.pool + x) - POOL(chain.pool));
 
   const local = ethCallHandler({
     [ADDR.lens]: { iface: LENS, fns: {
-      tokenView: () => [poolView(o.viewKey || key, quoteIsCurrency0)],
+      tokenView: () => { views.n += 1; return [poolView(o.viewKey || key, quoteIsCurrency0, o.viewUntil ? o.viewUntil(chain) : 0)]; },
       buyFeeSchedule: ([hook, poolId]) => {
-        schedules.push({ hook: getAddress(hook), poolId });
+        schedules.push({ hook: getAddress(hook), poolId, at: chain.ts });
+        // A read node that has not applied the launch block yet answers zeros.
+        if (o.lagSchedule && schedules.length <= o.lagSchedule) return [0n, 0n, 0n, 0n, 0n];
         return chain.launchedAt !== null && fx.window ? [990000n, 10000n, BigInt(chain.launchedAt), BigInt(chain.launchedAt + fx.window), 10000n] : [0n, 0n, 0n, 0n, 0n];
       },
     } },
@@ -123,7 +131,17 @@ async function launchSetup(o = {}) {
     },
     eth_getCode: ([a], next) => (chain.launchedAt !== null && getAddress(a) === fx.launchToken ? '0x6080' : next()),
     eth_getTransactionReceipt: ([h]) => receipts[h] || null,
-    eth_getBlockByNumber: () => ({ number: toQuantity(chain.number), timestamp: toQuantity(chain.ts), baseFeePerGas: toQuantity(BASE_FEE) }),
+    eth_getBlockByNumber: ([tag]) => {
+      if (tag !== 'latest' && o.blockByNumberFails) throw new RpcError({ code: -32000, message: 'header not found' });
+      // A lagging read node: after the pool became visible, some 'latest' answers are an old block.
+      if (tag === 'latest' && staleLeft > 0 && views.n > 0) {
+        staleLeft -= 1;
+        const stale = toQuantity(chain.number - 50);
+        staleTags.push(stale);
+        return { number: stale, timestamp: toQuantity(chain.launchedAt + 1), baseFeePerGas: toQuantity(BASE_FEE) };
+      }
+      return { number: toQuantity(chain.number), timestamp: toQuantity(chain.ts), baseFeePerGas: toQuantity(BASE_FEE) };
+    },
   });
 
   function landLaunch(firstBuyAmount) {
@@ -200,11 +218,15 @@ async function launchSetup(o = {}) {
       const n = sends.length;
       const hash = H(n);
       const raw = `0xraw${n}`;
+      // The real sender reads the fees and the nonce here, before it signs; it may throw.
+      if (o.beforeSign) await o.beforeSign(rec);
       if (ctx.config.dryRun) {
         await s.persist({ status: 'signed', hash, nonce: n, dryRun: true });
         return { dryRun: true, hash, nonce: n, raw };
       }
       await s.persist({ status: 'signed', raw, hash, nonce: n });
+      // The real sender calls scheduler.acquire straight after this record, with no await between.
+      scheduled.push([rec.kind, rec.from]);
       const err = fx.fail && fx.fail(rec, { hash, receipts, chain, sends });
       if (err) throw err;
       const receipt = apply(rec, hash);
@@ -224,7 +246,7 @@ async function launchSetup(o = {}) {
   const history = { entries: [], record(e) { this.entries.push(e); } };
   const ks = o.keystore || keystore();
   return {
-    pf, plan, ctx, handle, sends, resends, receipts, quotes, schedules, tokenApprovals, tokenBal, chain, fx, history, windowTrace, token, landLaunch,
+    pf, plan, ctx, handle, sends, resends, receipts, quotes, schedules, tokenApprovals, tokenBal, chain, fx, history, windowTrace, token, landLaunch, scheduled, staleTags,
     run: () => runLaunch(ctx, handle, { keystore: ks, history }),
     job: () => handle.get(),
     trades: () => sends.filter((s) => s.kind === 'trade'),
@@ -411,7 +433,7 @@ test('4. window row: the buys wait until the latest block time reaches the windo
   assert.deepEqual(seen, [5, 4, 3, 2, 1, 0]);
   assert.equal(s.job().data.windowRemaining, 0);
   assert.ok(s.schedules.length >= 1);
-  assert.deepEqual(s.schedules[0], { hook: MODS.hook, poolId: s.plan.predicted.poolId });
+  assert.deepEqual({ hook: s.schedules[0].hook, poolId: s.schedules[0].poolId }, { hook: MODS.hook, poolId: s.plan.predicted.poolId });
   // priced after the window, at its end time
   assert.ok(trades.every((t) => swapOf(t).deadline >= BigInt(launchedAt + 5 + BUY_DEADLINE_S)));
 });
@@ -431,6 +453,122 @@ test('a stop during the window ends the wait without buying', async () => {
   assert.deepEqual(s.trades(), []);
 });
 
+// ---------------------------------------------------------------- fix round 1: the window end
+
+const tradesAtOrAfter = (s, end) => s.trades().length > 0 && s.trades().every((t) => t.at >= end && swapOf(t).deadline >= BigInt(end + BUY_DEADLINE_S));
+
+for (const lag of [1, 3]) {
+  test(`a planned 5 s window whose first ${lag} lens read(s) answer zero (node behind) is not "no window": no trade before its end`, async () => {
+    const s = await launchSetup({ input: { windowSec: 5 }, window: 5, lagSchedule: lag });
+    await s.run();
+    const end = s.chain.launchedAt + 5;
+    assert.equal(s.trades().length, 2);
+    assert.ok(tradesAtOrAfter(s, end), JSON.stringify(s.trades().map((t) => t.at)));
+    assert.ok(s.schedules.length > lag);
+    assert.equal(s.job().data.windowRemaining, 0);
+  });
+}
+
+test('a planned window the lens never shows fails closed, and no buy is sent', async () => {
+  const s = await launchSetup({ input: { windowSec: 5 }, window: 5, lagSchedule: Infinity });
+  await assert.rejects(s.run(), /has not shown this pool's anti-snipe window.*No buy was sent/);
+  assert.deepEqual(s.trades(), []);
+});
+
+test('the window end is the later of launch block time + window and the lens endsAt', async () => {
+  const later = await launchSetup({ input: { windowSec: 5 }, window: 8 }); // the lens says 8 s
+  await later.run();
+  assert.ok(tradesAtOrAfter(later, later.chain.launchedAt + 8));
+  const sooner = await launchSetup({ input: { windowSec: 5 }, window: 2 }); // the lens says 2 s, the plan 5 s
+  await sooner.run();
+  assert.ok(tradesAtOrAfter(sooner, sooner.chain.launchedAt + 5));
+});
+
+test("the lens is read with the confirmed pool key's hook", async () => {
+  const s = await launchSetup({ input: { windowSec: 5 }, window: 5 });
+  await s.run();
+  s.handle.update((j) => { j.data.plan.addresses.hook = OTHER; delete j.steps['buy:w2']; delete j.steps['approve:w2']; });
+  const before = s.schedules.length;
+  await s.run();
+  assert.ok(s.schedules.length > before);
+  assert.ok(s.schedules.every((x) => x.hook === MODS.hook && x.poolId === s.plan.predicted.poolId));
+});
+
+for (const windowSec of [5, 0]) {
+  test(`the launch block time unreadable (${windowSec ? 'window' : 'no window'}): the job stops before any buy; resume confirms it later`, async () => {
+    const opts = { input: { windowSec }, window: windowSec, blockByNumberFails: true };
+    const s = await launchSetup(opts);
+    await assert.rejects(s.run(), /block's time could not be read.*No buy was sent/);
+    assert.equal(s.of('launch').length, 1);
+    assert.deepEqual(s.trades(), []);
+    assert.equal(s.job().data.result, undefined);
+    opts.blockByNumberFails = false;
+    await s.run();
+    assert.equal(s.of('launch').length, 1, 'the launch is read back, never sent again');
+    assert.equal(typeof s.job().data.result.launch.blockTime, 'number');
+    assert.equal(s.trades().length, 2);
+  });
+}
+
+test('a pinned block from before the window end (a lagging node) is never priced at: the buys re-pin', async () => {
+  const s = await launchSetup({ input: { windowSec: 5 }, window: 5, staleAfterView: 2 });
+  await s.run();
+  const end = s.chain.launchedAt + 5;
+  assert.equal(s.staleTags.length, 2);
+  assert.ok(s.quotes.length >= 2);
+  assert.ok(s.quotes.every((q) => !s.staleTags.includes(q.tag)), 'no quote at a stale block');
+  assert.ok(tradesAtOrAfter(s, end));
+});
+
+test("the lens tokenView's earlyBuyFeeUntil also holds the buys back", async () => {
+  const s = await launchSetup({ input: { windowSec: 5 }, window: 5, viewUntil: (chain) => chain.launchedAt + 9 });
+  await s.run();
+  assert.ok(tradesAtOrAfter(s, s.chain.launchedAt + 9));
+});
+
+// ---------------------------------------------------------------- fix round 1: buy entry order
+
+test('buys enter the scheduler in plan order even when an earlier wallet is slower to sign; nobody is refused', async () => {
+  const s = await launchSetup({ beforeSign: async (rec) => { if (rec.kind === 'trade' && rec.from === W1) await new Promise((r) => setTimeout(r, 25)); } });
+  await s.run();
+  assert.deepEqual(s.scheduled.filter(([k]) => k === 'trade').map(([, f]) => f), [W1, W2]);
+  assert.equal(s.of('trade', W1).length, 1);
+  assert.equal(s.of('trade', W2).length, 1);
+  assert.ok(!s.job().log.some((l) => /refused/.test(l.message)));
+  const B0 = BigInt(s.plan.firstBuy.amountIn);
+  const [a1, a2] = s.plan.buys.map((b) => BigInt(b.amountIn));
+  assert.deepEqual(s.job().data.result.buys.map((b) => b.tokens), [POOL(B0 + a1) - POOL(B0), POOL(B0 + a1 + a2) - POOL(B0 + a1)].map(String));
+});
+
+test('a wallet whose buy throws before signing never blocks the next wallet', { timeout: 10_000 }, async () => {
+  const s = await launchSetup({ beforeSign: async (rec) => { if (rec.kind === 'trade' && rec.from === W1) throw new Error('fee read failed'); } });
+  await assert.rejects(s.run(), /1 of 2 wallets/);
+  assert.equal(s.of('trade', W2).length, 1);
+  const [b1, b2] = s.job().data.result.buys;
+  assert.equal(b1.status, 'failed');
+  assert.match(b1.error, /fee read failed/);
+  assert.equal(b2.status, 'mined');
+});
+
+test('a wallet with only its sell approval left does not hold the next wallet\'s buy behind that approval', { timeout: 10_000 }, async () => {
+  const s = await launchSetup();
+  await s.run();
+  s.handle.update((j) => { delete j.steps['approve:w1']; delete j.steps['buy:w2']; delete j.steps['approve:w2']; });
+  let releaseApproval;
+  const approvalGate = new Promise((r) => { releaseApproval = r; });
+  s.fx.fail = null;
+  const before = s.sends.length;
+  // W1's approval stalls until W2's buy has been signed: a gate held to the approval would deadlock.
+  s.ctx.sender.send = ((send) => async (o) => {
+    if (o.kind === 'approval' && getAddress(o.wallet.address) === W1) await approvalGate;
+    if (o.kind === 'trade' && getAddress(o.wallet.address) === W2) setImmediate(releaseApproval);
+    return send(o);
+  })(s.ctx.sender.send.bind(s.ctx.sender));
+  await s.run();
+  assert.deepEqual(s.sends.slice(before).map((x) => [x.kind, x.from]).filter(([k]) => k === 'trade'), [['trade', W2]]);
+  assert.equal(s.job().data.result.buys[0].approval, 'mined');
+});
+
 // ---------------------------------------------------------------- 5. buy retries
 
 const nth = (sends, from) => sends.filter((x) => x.kind === 'trade' && x.from === from).length;
@@ -445,8 +583,11 @@ test('5a. a buy refused with TooLittleReceived (nothing posted) is re-quoted onc
   await s.run();
   const w1 = s.of('trade', W1);
   assert.equal(w1.length, 2);
-  const fresh = s.quotes.find((q) => q.tag === 'latest' && q.amountIn === BigInt(s.plan.buys[0].amountIn));
-  assert.ok(fresh, 'the retry re-quoted at the latest block');
+  // The burst priced a1 at its pinned block; the retry re-quotes a1 at the latest block, pinned too.
+  const [burst, fresh] = s.quotes.filter((q) => q.amountIn === BigInt(s.plan.buys[0].amountIn));
+  assert.ok(fresh, 'the retry re-quoted');
+  assert.match(fresh.tag, /^0x[0-9a-f]+$/, 'pinned to the latest block, never the tag "latest"');
+  assert.ok(fresh.out < burst.out, 'priced after the price moved, not the burst quote reused');
   assert.equal(swapOf(w1[1]).minAmountOut, (fresh.out * 9900n) / 10000n);
   assert.equal(s.job().data.result.buys[0].status, 'mined');
   assert.equal(s.job().data.result.buys[1].status, 'mined');

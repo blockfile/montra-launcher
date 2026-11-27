@@ -30,13 +30,19 @@ function pendingSteps(job) {
 // Skip a mined step; resend one left signed/sent (its raw tx may still land,
 // and re-signing would burn a second nonce and pay twice); otherwise send fresh.
 // A dry-run step has no raw, so it is simply signed again and nothing is broadcast.
-async function runStep(ctx, handle, key, { wallet, tx, kind = 'trade', priority = 1, reconcile }) {
+// onPersist(rec), optional, runs after each record is stored. The sender stores 'signed'
+// immediately before it takes its scheduler slot, so a caller can order entry by it. A
+// throwing listener never breaks the send.
+async function runStep(ctx, handle, key, { wallet, tx, kind = 'trade', priority = 1, reconcile, onPersist }) {
   const s = handle.get().steps[key];
   if (s && s.status === 'mined') return { skipped: true, hash: s.hash };
   // Dropped by the pending-send guard: a later job may have replaced it. Terminal
   // for this job; signing again here could pay twice.
   if (s && s.status === 'dropped') return { skipped: true, dropped: true, hash: s.hash };
-  const persist = stepPersist(handle, key, { kind, from: wallet.address });
+  const store = stepPersist(handle, key, { kind, from: wallet.address });
+  const persist = onPersist
+    ? async (rec) => { await store(rec); try { onPersist(rec); } catch { /* a listener never breaks a send */ } }
+    : store;
   try {
     if (s && (s.status === 'signed' || s.status === 'sent') && s.raw) {
       return await ctx.sender.resend({ address: wallet.address, raw: s.raw, hash: s.hash, nonce: s.nonce, kind, priority, persist, reconcile });
