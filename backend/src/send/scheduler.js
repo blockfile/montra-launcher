@@ -15,6 +15,7 @@ function createScheduler({ perMin = 18, gapMs = 3100, approvalsPerMin = 9, trans
   const queue = []; // { kind, priority, seq, resolve }
   let seq = 0;
   let pumping = false;
+  let wake = null; // resolves the pump's sleep early when a request arrives
 
   function capFor(kind) {
     if (kind === 'approval') return approvalsPerMin;
@@ -39,6 +40,26 @@ function createScheduler({ perMin = 18, gapMs = 3100, approvalsPerMin = 9, trans
     return at;
   }
 
+  // Priority 0 first. An eligible priority-0 item is granted now, earliest-queued
+  // first. A priority-0 item due within gapMs is waited for rather than giving
+  // the slot to a priority-1 item now. Otherwise the earliest slot wins, with
+  // priority and then queue order breaking ties.
+  function choose(t) {
+    const ready = queue.map((item) => ({ item, at: earliest(item.kind, t) })); // queue is in seq order
+    const p0 = ready.filter((r) => r.item.priority === 0);
+    const p0Now = p0.find((r) => r.at <= t);
+    if (p0Now) return p0Now;
+    const p0Soon = p0.filter((r) => r.at <= t + gapMs).sort((a, b) => a.at - b.at || a.item.seq - b.item.seq)[0];
+    if (p0Soon) return p0Soon;
+    let best = null;
+    for (const r of ready) {
+      if (!best || r.at < best.at || (r.at === best.at && (r.item.priority < best.item.priority || (r.item.priority === best.item.priority && r.item.seq < best.item.seq)))) {
+        best = r;
+      }
+    }
+    return best;
+  }
+
   async function pump() {
     if (pumping) return;
     pumping = true;
@@ -46,15 +67,11 @@ function createScheduler({ perMin = 18, gapMs = 3100, approvalsPerMin = 9, trans
       while (queue.length) {
         const t = now();
         prune(t);
-        let best = null;
-        for (const item of queue) {
-          const at = earliest(item.kind, t);
-          if (!best || at < best.at || (at === best.at && (item.priority < best.item.priority || (item.priority === best.item.priority && item.seq < best.item.seq)))) {
-            best = { item, at };
-          }
-        }
+        const best = choose(t);
         if (best.at > t) {
-          await sleep(best.at - t);
+          // Sleep until the slot, but wake early if a request arrives and may change the choice.
+          await Promise.race([sleep(best.at - t), new Promise((r) => { wake = r; })]);
+          wake = null;
           continue;
         }
         queue.splice(queue.indexOf(best.item), 1);
@@ -70,6 +87,7 @@ function createScheduler({ perMin = 18, gapMs = 3100, approvalsPerMin = 9, trans
   function acquire(kind = 'trade', priority = 1) {
     return new Promise((resolve) => {
       queue.push({ kind, priority, seq: seq++, resolve });
+      if (wake) wake();
       pump();
     });
   }
