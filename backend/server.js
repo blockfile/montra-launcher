@@ -17,6 +17,7 @@ function createApp(ctx) {
   api.use(require('./src/routes/transfer')(ctx));
   api.use(require('./src/routes/launch')(ctx));
   api.use(require('./src/routes/sell')(ctx));
+  api.use(require('./src/routes/jobs')(ctx));
   app.use('/api', api);
   app.use('/api', (req, res) => res.status(404).json({ error: 'not found' }));
   const dist = path.join(__dirname, '..', 'frontend', 'dist');

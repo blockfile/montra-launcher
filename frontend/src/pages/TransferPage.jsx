@@ -8,6 +8,7 @@ import DevWalletPanel from '../components/DevWalletPanel.jsx';
 import WalletsPanel from '../components/WalletsPanel.jsx';
 import FundPanel from '../components/FundPanel.jsx';
 import SweepPanel from '../components/SweepPanel.jsx';
+import RecentJobsPanel from '../components/RecentJobsPanel.jsx';
 
 const { isAddress } = units;
 const NUMS = { dev: 1, wallets: 2, fund: 3, sweep: 4 };
@@ -134,6 +135,7 @@ export default function TransferPage({ health, menu, quote: quoteAddress, setQuo
         reload={reload}
         report={report}
       />
+      <RecentJobsPanel dryRun={dryRun} report={report} />
       {!loaded && <p className="hint">loading wallets…</p>}
     </div>
   );

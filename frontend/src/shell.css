@@ -766,6 +766,24 @@ button.btn-primary:hover:not(:disabled),
 .job-cell.bad {
   color: var(--vermilion);
 }
+/* Recent jobs: the row a refusal just named ("Job <id> ... Resume that job first"). */
+.recent-jobs tr.is-named td {
+  background: var(--tint-amber);
+}
+.recent-jobs td.job-id,
+.recent-jobs td.job-actions {
+  white-space: nowrap;
+}
+.recent-jobs td.job-what {
+  min-width: 14ch;
+}
+.recent-jobs td.job-status .hint {
+  min-width: 20ch;
+  max-width: 48ch;
+}
+.recent-jobs td button + button {
+  margin-left: 6px;
+}
 .job-total {
   display: block;
   margin-top: 4px;

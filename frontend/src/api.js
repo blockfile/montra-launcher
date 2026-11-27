@@ -163,6 +163,9 @@ export const sellJob = (id) => api(`/sell/${seg(id)}`);
 export const stopSell = (id) => api(`/sell/${seg(id)}/stop`, 'POST');
 export const resumeSell = (id) => api(`/sell/${seg(id)}/resume`, 'POST');
 
+// Every kind of job, newest first: { jobs }. type: fund | sweep | launch | sell; limit: 1-100.
+export const jobs = ({ type, limit } = {}) => api(`/jobs${qs({ type, limit })}`);
+
 /**
  * Download the private keys of the dev and bundle wallets as a file.
  *

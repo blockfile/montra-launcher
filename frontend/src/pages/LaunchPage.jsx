@@ -9,6 +9,7 @@ import LaunchResult from '../components/LaunchResult.jsx';
 import SellPanel from '../components/SellPanel.jsx';
 import HistoryPanel from '../components/HistoryPanel.jsx';
 import ActivityPanel from '../components/ActivityPanel.jsx';
+import RecentJobsPanel from '../components/RecentJobsPanel.jsx';
 import { loadId, saveId } from '../lib/savedJob.js';
 
 const { isAddress } = units;
@@ -123,6 +124,7 @@ export default function LaunchPage({ health, menu, quote: quoteAddress, setQuote
         reload={reload}
         report={report}
       />
+      <RecentJobsPanel dryRun={dryRun} report={report} />
       <HistoryPanel entries={history} explorer={explorer} />
       <ActivityPanel credential={credential} admin={admin} me={me} />
     </div>
