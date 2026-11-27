@@ -72,9 +72,8 @@ function createRpc({ url, fetchImpl = globalThis.fetch, sleep = defaultSleep, ma
     }
   }
 
-  async function batch(requests) {
-    if (!requests.length) return [];
-    requests.forEach((r) => refuseSends(r.method));
+  // One POST, with the whole-response rate-limit retry. Per-item errors come back as { error }.
+  async function batchOnce(requests) {
     for (let attempt = 0; ; attempt++) {
       try {
         const body = requests.map((r) => ({ jsonrpc: '2.0', id: ++nextId, method: r.method, params: r.params || [] }));
@@ -96,6 +95,25 @@ function createRpc({ url, fetchImpl = globalThis.fetch, sleep = defaultSleep, ma
         await sleep(backoffMs(err, attempt));
       }
     }
+  }
+
+  // A busy node fails just the calls it could not take, with -32005 on that item, and answers
+  // the rest. Those items alone are re-sent (reads only; a batch holding a send is never retried)
+  // and merged back by original index. Items still failing after maxReadRetries keep their error.
+  async function batch(requests) {
+    if (!requests.length) return [];
+    requests.forEach((r) => refuseSends(r.method));
+    const results = await batchOnce(requests);
+    if (requests.some((r) => SEND_METHODS.has(r.method))) return results;
+    for (let attempt = 0; attempt < maxReadRetries; attempt++) {
+      const pending = [];
+      results.forEach((r, i) => { if (r.error && isRateLimit(r.error)) pending.push(i); });
+      if (!pending.length) break;
+      await sleep(Math.max(...pending.map((i) => backoffMs(results[i].error, attempt))));
+      const again = await batchOnce(pending.map((i) => requests[i]));
+      pending.forEach((orig, k) => { results[orig] = again[k]; });
+    }
+    return results;
   }
 
   return { url, call, batch };

@@ -99,3 +99,50 @@ test('a whole-batch non-rate-limit error object rejects with its own code and da
   const rpc = createRpc({ url: 'https://x.invalid', fetchImpl: f });
   await assert.rejects(rpc.batch([{ method: 'a', params: [] }]), (e) => e instanceof RpcError && e.code === -32600 && e.data.why === 'shape');
 });
+
+// Per-item rate limits: a busy node fails just that call (docs 2204), the rest of the batch answers.
+const busy = (id, retryAfter) => ({ jsonrpc: '2.0', id, error: { code: -32005, message: 'busy', data: { montra: 'busy', retryAfter } } });
+
+test('a per-item busy error in a read batch is retried alone and merged back by index', async () => {
+  const clock = fakeClock();
+  let n = 0;
+  const f = fakeFetch([(url, init) => {
+    n += 1;
+    const body = JSON.parse(init.body);
+    if (n === 1) return { json: body.map((b, i) => (i === 1 ? busy(b.id, 2) : { jsonrpc: '2.0', id: b.id, result: `0x${i}` })) };
+    return { json: body.map((b) => ({ jsonrpc: '2.0', id: b.id, result: '0xretried' })) };
+  }]);
+  const rpc = createRpc({ url: 'https://x.invalid', fetchImpl: f, sleep: clock.sleep });
+  const t0 = clock.now();
+  const out = await rpc.batch([{ method: 'eth_blockNumber' }, { method: 'eth_chainId' }, { method: 'eth_gasPrice' }]);
+  assert.deepEqual(out, [{ result: '0x0' }, { result: '0xretried' }, { result: '0x2' }]);
+  assert.equal(f.seen.length, 2);
+  const second = JSON.parse(f.seen[1].init.body);
+  assert.equal(second.length, 1);
+  assert.equal(second[0].method, 'eth_chainId');
+  assert.ok(clock.now() - t0 >= 2000);
+});
+
+test('an item that stays busy past maxReadRetries keeps its RpcError, the others succeed', async () => {
+  const clock = fakeClock();
+  const f = fakeFetch([(url, init) => {
+    const body = JSON.parse(init.body);
+    return { json: body.map((b) => (b.method === 'eth_chainId' ? busy(b.id, 1) : { jsonrpc: '2.0', id: b.id, result: '0xok' })) };
+  }]);
+  const rpc = createRpc({ url: 'https://x.invalid', fetchImpl: f, sleep: clock.sleep, maxReadRetries: 2 });
+  const out = await rpc.batch([{ method: 'eth_blockNumber' }, { method: 'eth_chainId' }]);
+  assert.deepEqual(out[0], { result: '0xok' });
+  assert.ok(out[1].error instanceof RpcError && out[1].error.code === -32005);
+  assert.equal(f.seen.length, 3); // first try + 2 retries, then it gives up
+});
+
+test('a batch with a send method is never retried on a per-item busy error', async () => {
+  const f = fakeFetch([(url, init) => {
+    const body = JSON.parse(init.body);
+    return { json: body.map((b) => (b.method === 'eth_sendRawTransaction' ? busy(b.id, 1) : { jsonrpc: '2.0', id: b.id, result: '0x1' })) };
+  }]);
+  const rpc = createRpc({ url: 'https://x.invalid', fetchImpl: f, sleep: async () => {} });
+  const out = await rpc.batch([{ method: 'eth_blockNumber' }, { method: 'eth_sendRawTransaction', params: ['0x00'] }]);
+  assert.equal(f.seen.length, 1);
+  assert.ok(out[1].error instanceof RpcError);
+});
