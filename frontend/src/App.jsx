@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react';
-import { LazyMotion, MotionConfig, domMax } from 'framer-motion';
+import { LazyMotion, MotionConfig, domAnimation } from 'framer-motion';
 import { LuRocket, LuArrowRightLeft } from 'react-icons/lu';
 import ThemeToggle from './ThemeToggle.jsx';
 import * as api from './api.js';
@@ -30,10 +30,14 @@ function savedPage() {
  * The animation feature set, declared once for the whole console.
  *
  * LazyMotion is strict, so every `m` component takes its features from here.
- * Everything on the page is legible without a single frame of movement, and reducedMotion="user" switches it all off when
- * the operating system asks.
+ * domAnimation is enough: the only motion left is the two `m.span`s in
+ * Step.jsx, the done-flash (a keyframe started through useAnimationControls)
+ * and the rail fill (a scaleY). Neither uses layout animation or drag, which
+ * are what domMax adds. Everything on the page is legible without a single
+ * frame of movement, and reducedMotion="user" switches it all off when the
+ * operating system asks.
  */
-const animation = domMax;
+const animation = domAnimation;
 
 export default function App() {
   const [page, setPageState] = useState(savedPage);
