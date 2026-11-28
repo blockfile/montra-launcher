@@ -192,7 +192,7 @@ export default function SweepPanel({ step, wallets, quote, token, tokenSymbol, d
                 {quote.symbol}
               </label>
             )}
-            {!tokenOk && <span className="hint">set a token address in step 2 to sweep it too</span>}
+            {!tokenOk && <span className="hint">set a token address in step 2 on the Launch tab to sweep it too</span>}
           </div>
 
           {conflict && (

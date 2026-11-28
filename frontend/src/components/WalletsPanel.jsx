@@ -12,7 +12,7 @@ import { showUnits, isPositive } from '../lib/amounts.js';
  *
  * Generate or import them, label them, back them up and delete them. The table
  * is read-only apart from the label and the delete: what each wallet is funded
- * with is decided in the Fund panel below, and what it buys on the Launch page.
+ * with is decided in the Fund panel below, and what it buys in the Launch step.
  * The token column appears once a token address is set.
  */
 export default function WalletsPanel({
@@ -123,7 +123,7 @@ export default function WalletsPanel({
     <Step {...step}>
       <p className="lede">
         Each bundle wallet buys after the launch lands, one at a time, behind the creator's first buy. This table is where
-        the run is sized: fund them in step {nums.fund}, give each a buy amount on the Launch page.
+        the run is sized: fund them in step {nums.fund}, give each a buy amount in step {nums.launch}.
       </p>
 
       <div className="stats">
@@ -443,7 +443,7 @@ export default function WalletsPanel({
 
         <p className="hint">
           Token balances count only when a token address is set above. If {one ? 'this wallet' : 'any of these'} still
-          holds a launched token, sell it on the Launch page first.
+          holds a launched token, sell it in step {nums.sell} first.
         </p>
       </Modal>
     </Step>

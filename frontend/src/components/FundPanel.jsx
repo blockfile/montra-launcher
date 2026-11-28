@@ -207,7 +207,7 @@ export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, r
       </p>
 
       {wallets.length === 0 ? (
-        <p className="hint">Generate bundle wallets in step {nums.wallets} first.</p>
+        <p className="hint">Generate bundle wallets in step {nums.wallets} on the Launch tab first.</p>
       ) : (
         <>
           <div className="row">

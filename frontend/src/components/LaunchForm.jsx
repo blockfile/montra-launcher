@@ -176,7 +176,7 @@ export default function LaunchForm({ step, menu, quote, quotes, setQuote, wallet
   const buying = wallets.filter((w) => Number(form.buys[w.id]) > 0).length;
   const setBuy = (id, v) => edit({ buys: { ...form.buys, [id]: v } });
   const setSocial = (k, v) => edit({ socials: { ...form.socials, [k]: v } });
-  const disabledWhy = !dev ? 'Create the dev wallet on the Transfer page first.' : errors.length ? errors[0] : '';
+  const disabledWhy = !dev ? 'Create the dev wallet in step 1 first.' : errors.length ? errors[0] : '';
   const launchWhy = !canLaunch
     ? plan
       ? 'Fix the plan errors, then run Preflight again.'
@@ -281,7 +281,7 @@ export default function LaunchForm({ step, menu, quote, quotes, setQuote, wallet
         <span className="ctl-label">Wallet buys</span>
         {wallets.length === 0 ? (
           <p className="hint">
-            No bundle wallets yet. Generate and fund them on the Transfer page; a launch with no wallet buys is fine.
+            No bundle wallets yet. Generate them in step 2 and fund them in step 3; a launch with no wallet buys is fine.
           </p>
         ) : (
           <>
