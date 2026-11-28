@@ -70,8 +70,13 @@ Panel order in the DOM is the Launch order, and the Transfer subset
 Launch tab, in order: **1** Dev wallet · **2** Bundle wallets · **3** Fund the
 wallets · **4** Launch · **5** Result · **6** Sell · **7** Sweep back.
 
-The quote picker moves out of its floating row into **step 1**, where the flow
-starts and where it is first needed.
+The quote picker is rendered **once, at the top of the page**, above the first
+visible panel of whichever view is open: above step 1 on Launch, above the
+balances on Transfer. One instance serves both views, which §1.1's table already
+shows. (An earlier draft said "into step 1"; that contradicted the table, and
+putting it inside step 1's wrapper would hide it on Transfer and need a second
+instance there.) `LaunchForm` keeps its own quote field at step 4; both are
+bound to the one app-level `quote`, so they cannot disagree.
 
 Transfer tab: balances, then **Fund the wallets**, then **Sweep back** — no step
 numbers, because two operations in no fixed order are not a procedure. The same
