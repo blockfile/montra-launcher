@@ -12,7 +12,7 @@ import { sumBalances, describeTotal } from '../lib/balanceTotals.js';
  * the generate / import / delete controls of the two wallet panels. The only
  * action is a refresh. Totals are added in base units and formatted once.
  */
-export default function BalancesPanel({ dev, wallets, quote, explorer, reload }) {
+export default function BalancesPanel({ dev, wallets, quote, explorer, reload, nums = {} }) {
   const [busy, setBusy] = useState(false);
   const erc20 = quote && !quote.native;
   const rows = dev ? [{ ...dev, id: 'dev', isDev: true }, ...wallets] : wallets;
@@ -54,7 +54,10 @@ export default function BalancesPanel({ dev, wallets, quote, explorer, reload })
         </Busy>
       </div>
       {rows.length === 0 ? (
-        <p className="hint">No wallets yet. Create the dev wallet and the bundle wallets on the Launch tab, steps 1 and 2.</p>
+        <p className="hint">
+          No wallets yet. Create the dev wallet and the bundle wallets on the Launch tab, steps {nums.dev} and{' '}
+          {nums.wallets}.
+        </p>
       ) : (
         <div className="table-scroll">
           <table className="wallet-list">

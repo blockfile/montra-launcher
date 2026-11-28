@@ -19,7 +19,7 @@ const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
  * Sweep the bundle wallets back to the dev wallet: tokens first, then HYPE down
  * to about zero. A server-held job, like the funding run.
  */
-export default function SweepPanel({ step, wallets, quote, token, tokenSymbol, dryRun, reload, report }) {
+export default function SweepPanel({ step, wallets, quote, token, tokenSymbol, dryRun, reload, report, nums = {} }) {
   const erc20 = Boolean(quote && !quote.native);
   const [picked, setPicked] = useState(() => new Set());
   const [withToken, setWithToken] = useState(true);
@@ -192,7 +192,9 @@ export default function SweepPanel({ step, wallets, quote, token, tokenSymbol, d
                 {quote.symbol}
               </label>
             )}
-            {!tokenOk && <span className="hint">set a token address in step 2 on the Launch tab to sweep it too</span>}
+            {!tokenOk && (
+              <span className="hint">set a token address in step {nums.wallets} on the Launch tab to sweep it too</span>
+            )}
           </div>
 
           {conflict && (

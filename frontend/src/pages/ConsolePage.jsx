@@ -175,7 +175,7 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
       </div>
 
       <div hidden={view !== 'transfer'}>
-        <BalancesPanel dev={dev} wallets={wallets} quote={quote} explorer={explorer} reload={reload} />
+        <BalancesPanel dev={dev} wallets={wallets} quote={quote} explorer={explorer} reload={reload} nums={NUMS} />
       </div>
 
       <div hidden={!show('dev')}>
@@ -229,6 +229,7 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
           live={live}
           onLaunched={onLaunched}
           report={report}
+          nums={NUMS}
         />
       </div>
       <div hidden={!show('result')}>
@@ -262,6 +263,7 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
           dryRun={dryRun}
           reload={reload}
           report={report}
+          nums={NUMS}
         />
       </div>
       <div>
