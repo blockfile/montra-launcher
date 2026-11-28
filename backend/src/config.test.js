@@ -68,3 +68,16 @@ test('keys read by the copied modules: paths default under dataDir, ADMIN_USERS 
   assert.deepEqual(c.adminUsers, []);
   assert.deepEqual(loadConfig({ ADMIN_USERS: ' Alice, bob ,,' }).adminUsers, ['alice', 'bob']);
 });
+
+test('Relay: the deposit fee cap and the delivery wait have safe defaults, and a bad value refuses to load', () => {
+  const c = loadConfig({});
+  assert.equal(c.relayMaxFeeBps, 100);
+  assert.equal(c.relayMaxFeeWei, 2_000_000_000_000_000n); // 0.002 HYPE
+  assert.equal(c.relayStatusPollMs, 3000);
+  assert.equal(c.relayStatusTimeoutMs, 120000);
+  assert.equal(c.relayWalletsPerMin, 4);
+  assert.equal(loadConfig({ RELAY_WALLETS_PER_MIN: '3' }).relayWalletsPerMin, 3);
+  assert.equal(loadConfig({ RELAY_MAX_FEE_HYPE: '0.0005' }).relayMaxFeeWei, 500_000_000_000_000n);
+  assert.throws(() => loadConfig({ RELAY_MAX_FEE_HYPE: 'a lot' }), /RELAY_MAX_FEE_HYPE/);
+  assert.throws(() => loadConfig({ RELAY_MAX_FEE_BPS: '10001' }), /RELAY_MAX_FEE_BPS/);
+});

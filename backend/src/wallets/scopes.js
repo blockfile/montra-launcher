@@ -5,7 +5,8 @@
 // scopes share no role, so a request in one cannot name a wallet of the other — the
 // isolation is a property of these four strings, enforced on the server.
 //
-// Neither scope routes money anywhere but directly from its source to its targets.
+// The launch scope pays its targets directly from the dev wallet (jobs/fund.js). The transfer
+// scope's send goes through Relay (jobs/relayFund.js). Both scopes sweep directly back to the source.
 
 const SCOPES = Object.freeze({
   launch: Object.freeze({ name: 'launch', source: 'dev', targets: 'bundle', approvesRouter: true }),

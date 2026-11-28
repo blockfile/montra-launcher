@@ -34,13 +34,7 @@ Research this design rests on, all read-only and dated 2026-11-27:
 - **Later phases**, each with its own spec:
   - creator-fee claiming and holder payouts (the `claim` / `distribute()` / buyback cycle from the fee-claim research);
   - the public take-profit sell page.
-- **Declined, and never to be ported.** These pons-launcher parts exist to hide the link between the team's wallets from buyers' bundle and sybil checks:
-  - Relay funding;
-  - v3, v6 and v7 (the relay-chain distribution engines);
-  - v4 (wallet seasoning) and its seasoned-wallet handoff;
-  - v8.
-  
-  Funding here is direct and visible on chain.
+- **Indirect funding on the Launch tab.** Launch funding is direct and visible on chain. Since 2026-11-29 the Transfer tab's send goes through Relay; see `2026-11-28-transfer-wallets-design.md`, §8.
 - **Custom contracts** (a disperser, a distributor, a launcher contract). The Montra RPC refuses them (docs 2164-2173).
 - **ERC-8021 builder codes.** They are off. The factory ignores them, and our own launches earn nothing from them.
 - **Send paths other than the Montra RPC** (Alchemy, the Conduit node, posting to the inbox ourselves). They are untested, and need a live test the user has not approved.

@@ -1,7 +1,7 @@
 # Transfer tab with its own wallets
 
 **Date:** 2026-11-28
-**Status:** approved by the operator ("Fully separate"; "go")
+**Status:** approved by the operator ("Fully separate"; "go"). **Amended 2026-11-29:** the send goes through Relay (§8). The Launch tab's funding stays direct.
 
 ## Why
 
@@ -17,7 +17,7 @@ and bundle wallets:
 
 The Launch tab does not change.
 
-**Not in scope, by decision:** Relay or any indirect or edge-breaking route. Every transfer
+**Not in scope, by decision (amended 2026-11-29 for the send: §8):** Relay or any indirect or edge-breaking route. Every transfer
 on this tab is a direct transfer from one address to another, visible on chain, as on the
 Launch tab. Multi-hop chains, timed or jittered funding, and wallet "seasoning" are equally
 out of scope. See `2026-11-28-console-ui-design.md` (Why) and `[[montra-launcher-port]]`.
@@ -193,6 +193,45 @@ current-step logic. `consoleSteps.js` keeps the seven launch steps; their `views
 
 ## 7. Not in this spec
 
-Relay or any indirect funding; sending to arbitrary pasted addresses; any wallet as a source;
-moving a wallet between scopes (`setRole` exists in the keystore but no route exposes it, and
-none is added).
+Indirect funding on the Launch tab (the Transfer tab's send goes through Relay since §8);
+sending to arbitrary pasted addresses; any wallet as a source; moving a wallet between scopes
+(`setRole` exists in the keystore but no route exposes it, and none is added).
+
+## 8. Amendment (2026-11-29): the send goes through Relay
+
+**Why.** The operator wants their own transfers between their own wallets kept off the chain's
+direct record. The Launch tab is unchanged: its dev wallet still funds the bundle wallets directly
+(`jobs/fund.js`), and the scope isolation of §1 still keeps the two tabs' wallets apart.
+
+**What.** `POST /transfer/fund` in the `transfer` scope creates a fund job with `data.relay: true`,
+run by `jobs/relayFund.js`. HYPE only and Exact only; any other quote or Top up is a 400. One wallet
+at a time:
+
+1. Quote Relay (Elysium to Elysium, HYPE to HYPE, `EXACT_OUTPUT`, `useDepositAddress`, `strict`,
+   refunds to the source). With `RELAY_API_KEY` set the quote goes to `/quote/v3`, otherwise to
+   `/quote/v2`. v2 is deprecated and retires on 2027-02-23. Relay rate-limits quotes (50 a minute
+   with a key; no keyless figure is published), so wallets are quoted `RELAY_QUOTE_GAP_MS` apart
+   and at most `RELAY_WALLETS_PER_MIN` (default 4) in any minute, counted from the quote times on
+   the job's records so that a Resume cannot burst past the cap.
+2. Check the deposit before signing: Elysium; from the source; a plain transfer (no calldata) to
+   Relay's deposit address; quoted for this recipient and exactly this amount; and a fee no larger
+   than the greater of `RELAY_MAX_FEE_BPS` of the amount and `RELAY_MAX_FEE_HYPE`.
+3. Record the request (`data.relayResults[walletId]`: request id, deposit address, amounts) on
+   the job **before** signing.
+4. Send the deposit through `runStep` (step `hype:<walletId>`, kind `transfer`).
+5. Poll `GET /intents/status/v3` until Relay reports the fill. Only `success` (with a fill hash)
+   and `refund` are final, and `failure` is final only once `refundFailReason` is set. A refund
+   or final failure stops the job. Still unfinished after `RELAY_STATUS_TIMEOUT_MS`, the job fails
+   and Resume checks again.
+
+**Resume.** A mined, dropped or pending deposit is never quoted again: `runStep` skips it or resends
+its own bytes, and the job goes on waiting for the fill of the request on record. A wallet
+recorded as refunded or failed is skipped. The job then still fails naming it, so the operator
+starts a new send for it.
+
+**Dry run.** The quotes are real (the source and destination addresses go to Relay). The deposits are
+signed and nothing is broadcast; no fill is awaited.
+
+**What it does not hide.** Relay's public API and explorer list the source (`user`) and the
+`recipient` of every request. The sweep (§3.2) stays a direct transfer from each destination to the
+source.

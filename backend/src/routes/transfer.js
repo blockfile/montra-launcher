@@ -8,6 +8,7 @@ const { HYPE, ERC20 } = require('../montra/abi');
 const { callView } = require('../montra/call');
 const { runFund } = require('../jobs/fund');
 const { runSweep } = require('../jobs/sweep');
+const { runRelayFund } = require('../jobs/relayFund');
 const { assertNoPendingSends, assertSendsOpen } = require('../jobs/pending');
 const { publicJob, assertSameMode } = require('./jobView');
 const { scopeOf, sourceWallet, targetWallets } = require('../wallets/scopes');
@@ -96,13 +97,22 @@ module.exports = function transferRoutes(ctx) {
         } catch (e) { throw badRequest(`${w.label || w.address}: ${e.message}`); }
       });
       const src = sourceWallet(ks, scope);
+      if (scope.name === 'transfer' && getAddress(quoteAddr) !== getAddress(HYPE)) {
+        throw badRequest('Relay transfer currently supports HYPE only; choose HYPE in the Transfer tab');
+      }
+      if (scope.name === 'transfer' && mode !== 'exact') {
+        throw badRequest('Relay transfer sends the exact amount that should arrive; Top up is not supported');
+      }
       await assertSendsOpen(ctx);
       // An earlier job that failed unconfirmed is not running, so the runner lock
       // does not see it, and balances cannot see a transfer still in the inbox.
       await assertNoPendingSends(ctx, req.user.id, [src.address, ...parsed.map((p) => p.address)]);
-      const job = ctx.jobs.create(req.user.id, 'fund', { quote: quoteAddr, mode, scope: scope.name, sourceAddress: src.address, approveQuote: scope.approvesRouter && Boolean(approveQuote), targets: parsed, dryRun: Boolean(ctx.config.dryRun) });
+      const relay = scope.name === 'transfer';
+      const job = ctx.jobs.create(req.user.id, 'fund', { quote: quoteAddr, mode, scope: scope.name, sourceAddress: src.address, relay, approveQuote: scope.approvesRouter && Boolean(approveQuote), targets: parsed, dryRun: Boolean(ctx.config.dryRun) });
       assertSameMode(ctx, job);
-      const started = start(req, job, [src.address, ...parsed.map((p) => p.address)], (h) => runFund(ctx, h, { keystore: ks, scope }));
+      const started = start(req, job, [src.address, ...parsed.map((p) => p.address)], (h) => relay
+        ? runRelayFund(ctx, h, { keystore: ks, scope: { source: src.id } })
+        : runFund(ctx, h, { keystore: ks, scope }));
       res.json({ job: publicJob(started) });
     } catch (err) { next(err); }
   });
@@ -119,7 +129,9 @@ module.exports = function transferRoutes(ctx) {
       const src = sourceWallet(ks, scope);
       assertJobSource(job, src);
       assertJobTargets(ks, scope, job.data.targets, req.user.id);
-      const started = start(req, job, [src.address, ...job.data.targets.map((t) => t.address)], (h) => runFund(ctx, h, { keystore: ks, scope }));
+      const started = start(req, job, [src.address, ...job.data.targets.map((t) => t.address)], (h) => job.data.relay
+        ? runRelayFund(ctx, h, { keystore: ks, scope: { source: src.id } })
+        : runFund(ctx, h, { keystore: ks, scope }));
       res.json({ job: publicJob(started) });
     } catch (e) { next(e); }
   });

@@ -2,6 +2,7 @@
 
 const path = require('path');
 require('dotenv').config({ path: path.join(__dirname, '..', '.env'), quiet: true });
+const { parseUnits } = require('../../shared/units');
 
 const MONTRA_RPC = 'https://rpc.montramarkets.xyz';
 const ELYSIUM_CHAIN_ID = 99901;
@@ -14,6 +15,16 @@ function positiveInt(env, name, fallback, { max } = {}) {
     throw new Error(`${name} must be a positive integer${max ? ` no greater than ${max}` : ''} (got "${raw}")`);
   }
   return n;
+}
+
+// A HYPE amount (e.g. "0.002"), in wei.
+function hypeAmount(env, name, fallback) {
+  const raw = env[name] === undefined || env[name] === '' ? fallback : env[name];
+  try {
+    return parseUnits(raw, 18);
+  } catch (err) {
+    throw new Error(`${name} must be a HYPE amount such as 0.002 (got "${raw}"): ${err.message}`);
+  }
 }
 
 function loadConfig(env = process.env) {
@@ -47,6 +58,18 @@ function loadConfig(env = process.env) {
     jobsDir: env.JOBS_DIR || path.join(dataDir, 'jobs'),
     archiveMax: positiveInt(env, 'ARCHIVE_MAX', 100),
     adminUsers: (env.ADMIN_USERS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean),
+    relayApiUrl: (env.RELAY_API_URL || 'https://api.relay.link').replace(/\/+$/, ''),
+    relayApiKey: env.RELAY_API_KEY || undefined,
+    relayQuoteGapMs: positiveInt(env, 'RELAY_QUOTE_GAP_MS', 4000),
+    relayQuoteRetries: positiveInt(env, 'RELAY_QUOTE_RETRIES', 3),
+    relayQuoteBackoffMs: positiveInt(env, 'RELAY_QUOTE_BACKOFF_MS', 10000),
+    // Relay rate-limits its quote API; each wallet costs one quote. At most this many in any minute.
+    relayWalletsPerMin: positiveInt(env, 'RELAY_WALLETS_PER_MIN', 4),
+    // A Relay deposit may exceed the amount that should arrive by at most the larger of these.
+    relayMaxFeeBps: positiveInt(env, 'RELAY_MAX_FEE_BPS', 100, { max: 10000 }),
+    relayMaxFeeWei: hypeAmount(env, 'RELAY_MAX_FEE_HYPE', '0.002'),
+    relayStatusPollMs: positiveInt(env, 'RELAY_STATUS_POLL_MS', 3000),
+    relayStatusTimeoutMs: positiveInt(env, 'RELAY_STATUS_TIMEOUT_MS', 120000),
   });
 }
 

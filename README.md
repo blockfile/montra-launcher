@@ -11,7 +11,7 @@ Design: `docs/superpowers/specs/2026-11-27-montra-launcher-console-design.md`.
 A Node backend and a React console, with two tabs:
 
 - **Launch** holds the launch and the wallets it uses, in seven steps: the dev wallet (1), the bundle wallets, which you generate, import, export or delete (2), funding them from the dev wallet (3), the launch (4), its result (5), selling (6) and sweeping back into the dev wallet (7). For the launch you pick the token details, the quote asset, the fee tier and the anti-snipe window. Preflight simulates everything and shows the plan. You then arm it and press LAUNCH + BUY. The result panel follows the launch, the buys that come after it and the sells. History sits below it.
-- **Transfer** is a separate tool with wallets of its own: one source wallet and destination wallets, apart from the Launch tab's dev and bundle wallets. It sends from the source to the destinations, one to many, and sweeps them back (see [Transfer tab](#transfer-tab)).
+- **Transfer** is a separate tool with wallets of its own: one source wallet and destination wallets, apart from the Launch tab's dev and bundle wallets. It sends from the source to the destinations through Relay, one to many, and sweeps them back directly (see [Transfer tab](#transfer-tab)).
 
 The server runs every launch, fund, sweep and sell as a job, and the console polls it. If the page is closed, the job carries on.
 
@@ -113,11 +113,23 @@ If that job still has a send that may land, every new fund and sweep from the sa
 
 ## Transfer tab
 
-The Transfer tab moves HYPE (or a listed quote) between wallets of its own: a source wallet and destination wallets, kept apart from the Launch tab's dev and bundle wallets. Nothing on one tab touches the other's wallets.
+The Transfer tab moves HYPE between wallets of its own: a source wallet and destination wallets, kept apart from the Launch tab's dev and bundle wallets. Nothing on one tab touches the other's wallets.
 
-- **Send** pays the destinations one to many, straight from the source. **Sweep back to source** collects what is left from the destinations into the source.
+- **Send** pays the destinations one to many **through Relay** (relay.link). For each destination, the source pays a Relay deposit address, and a Relay solver then pays the destination the exact amount shown. HYPE only, Exact only. Relay's fee and the gas come out of the source on top of the amounts. On 2026-11-29 the fee was about 0.000465 HYPE per wallet, whatever the amount.
+- **A wallet counts as paid only once Relay reports the fill.** The job waits for it (up to `RELAY_STATUS_TIMEOUT_MS`, default 2 minutes) before it quotes the next wallet.
+  - If Relay refunds a deposit, the refund goes back to the source and the job stops. Resume skips the refunded wallet and pays the rest; start a new send for it.
+  - If Relay is still working when the wait ends, the job fails. Resume checks again. It never pays a wallet twice.
+- **The deposit is checked before it is signed.** It must be a plain transfer from the source to Relay's deposit address, quoted for the right recipient and amount. Its fee may be no more than the larger of `RELAY_MAX_FEE_BPS` (default 1%) of the amount and `RELAY_MAX_FEE_HYPE` (default 0.002 HYPE).
+- **Pacing for Relay's rate limit.** Each wallet costs one Relay quote.
+  - The job quotes at most `RELAY_WALLETS_PER_MIN` wallets (default 4) in any minute, `RELAY_QUOTE_GAP_MS` (default 4 s) apart. 5 wallets take a little over a minute.
+  - A resumed job counts the quotes it made before.
+  - If Relay still answers 429, the job retries after 10, 20 and 30 s, then fails; Resume carries on.
+  - Relay documents 50 quotes a minute with an API key. It publishes no limit for keyless use.
+- **What it keeps off the chain, and what it does not.** On chain, each destination is paid by a Relay solver, not by the source. Relay's public API and explorer list the source and the recipient of every request, so anyone who looks there sees the link.
+- **A dry run asks Relay for real quotes.** It sends the source and destination addresses to Relay, signs the deposits, and broadcasts nothing.
+- **Relay's quote v2 API is deprecated** and retires on 2027-02-23. Before then, set `RELAY_API_KEY` (from Relay); with a key, the console uses quote v3.
+- **Sweep back to source** collects what is left from the destinations into the source. It is a direct transfer from each destination to the source, visible on chain.
 - The source wallet is its own Montra account, so it has its own daily budget of 600 non-trade sends, apart from the dev wallet's. The per-connection limits are shared by both tabs, because the server sends for both from one connection: 20 sends a minute and 6,000 a day, of which 2,000 may be non-trade. A large send here uses the same allowance a launch on the Launch tab needs.
-- Every transfer is a direct, visible on-chain transfer. Nothing is routed or hidden.
 
 Recent jobs marks each fund and sweep job as Launch or Transfer.
 
@@ -166,8 +178,9 @@ Run exactly one instance. `ecosystem.config.js` uses `exec_mode: 'fork'` with `i
 
 ## What is deliberately not here
 
-- No Relay funding or wallet "seasoning".
+- The Launch tab funds its bundle wallets directly from the dev wallet. Only the Transfer tab's send goes through Relay.
 - No disperser or custom contracts: Montra's RPC would not carry them.
 - **No take-profit page yet.** Selling is manual, from step 6 (Sell) on the Launch tab.
 - **No fee claiming yet.** Creator fees are not claimed by this console.
 - No dApp or token pages.
+

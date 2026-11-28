@@ -27,6 +27,7 @@ const { ERC20 } = require('../montra/abi');
 const { fakeRpc } = require('../../test/helpers/fakeRpc');
 const { ethCallHandler } = require('../../test/helpers/ethCall');
 const { withServer } = require('../../test/helpers/server');
+const { fakeFetch } = require('../../test/helpers/fakeFetch');
 
 const H = { 'content-type': 'application/json', 'x-api-key': 'k' };
 const post = (base, p, body) => fetch(`${base}${p}`, { method: 'POST', headers: H, body: JSON.stringify(body) });
@@ -54,15 +55,43 @@ function seed({ source = true, dev = true } = {}) {
   };
 }
 
+// Relay for the transfer scope's send: one deposit address per recipient (its hex reversed), and
+// every request filled at once. `quotes` collects the recipients quoted, in order.
+const depositFor = (recipient) => getAddress(`0x${recipient.slice(2).toLowerCase().split('').reverse().join('')}`);
+function fakeRelay() {
+  const quotes = [];
+  const fetchImpl = fakeFetch([
+    (url, init) => {
+      if (!url.startsWith('https://relay.test/quote/v2')) return undefined;
+      const b = JSON.parse(init.body);
+      quotes.push(getAddress(b.recipient));
+      const requestId = `0x${String(quotes.length).padStart(64, '0')}`;
+      const value = (BigInt(b.amount) + 464718758619680n).toString();
+      const depositAddress = depositFor(b.recipient);
+      return { json: {
+        requestId,
+        steps: [{ id: 'deposit', kind: 'transaction', requestId, depositAddress, items: [{ status: 'incomplete', data: { from: b.user, to: depositAddress, data: '0x', value, chainId: 99901, gas: '27300' } }] }],
+        details: { sender: b.user, recipient: b.recipient, currencyIn: { amount: value }, currencyOut: { amount: b.amount } },
+      } };
+    },
+    (url) => (url.startsWith('https://relay.test/intents/status/v3') ? { json: { status: 'success', txHashes: [`0x${'f1'.repeat(32)}`] } } : undefined),
+  ]);
+  return { fetchImpl, quotes };
+}
+
 function makeCtx({ count = 0 } = {}) {
   const jobs = createJobStore({ dir: fs.mkdtempSync(path.join(dir, 'jobs-')), now: () => NOW });
   const inner = createRunner({ store: jobs, now: () => NOW });
   const sends = [];
   const starts = [];
+  const relay = fakeRelay();
   return {
     sends,
     starts,
-    config: { dryRun: true, chainId: 99901, apiKey: 'k', maxWallets: 25 },
+    relayQuotes: relay.quotes,
+    fetchImpl: relay.fetchImpl,
+    sleep: async () => {},
+    config: { dryRun: true, chainId: 99901, apiKey: 'k', maxWallets: 25, relayApiUrl: 'https://relay.test' },
     now: () => NOW,
     rpcHealth: async () => OPEN,
     jobs,
@@ -100,7 +129,7 @@ const failedJob = (ctx, type, data) => {
   return job;
 };
 
-test('transfer fund: job.data.scope is transfer, every step is signed by the SOURCE and pays a dest wallet', async () => {
+test('transfer fund: job.data.scope is transfer, every deposit is signed by the SOURCE, and Relay is asked to pay the dest wallets', async () => {
   const { SRC, DEV, D } = seed();
   const ctx = makeCtx();
   await withServer(ctx, async (base) => {
@@ -109,7 +138,9 @@ test('transfer fund: job.data.scope is transfer, every step is signed by the SOU
     const { job } = await r.json();
     assert.equal(job.data.scope, 'transfer');
     await until(() => ctx.jobs.get('default', job.id).status === 'done');
-    assert.deepEqual(ctx.sends.map((s) => [s.from, s.to]), [[SRC.address, D[0].address], [SRC.address, D[1].address]]);
+    assert.equal(job.data.relay, true);
+    assert.deepEqual(ctx.sends.map((s) => [s.from, s.to]), [[SRC.address, depositFor(D[0].address)], [SRC.address, depositFor(D[1].address)]]);
+    assert.deepEqual(ctx.relayQuotes, [D[0].address, D[1].address]);
     for (const s of Object.values(ctx.jobs.get('default', job.id).steps)) {
       assert.equal(s.from, SRC.address);
       assert.notEqual(s.from, DEV.address);
@@ -150,17 +181,19 @@ test('each scope refuses the other scope wallets with a 400 naming the wallet id
   });
 });
 
-test('transfer fund never approves: an ERC-20 quote with approveQuote true stores false and sends no approval', async () => {
-  const { SRC, D } = seed();
+test('transfer fund sends HYPE only and Exact only: an ERC-20 quote (so never an approval) or Top up is a 400, and no job or send happens', async () => {
+  const { D } = seed();
   const ctx = makeCtx();
   await withServer(ctx, async (base) => {
-    const r = await post(base, '/api/transfer/fund', { scope: 'transfer', quote: QUOTE, approveQuote: true, targets: [{ walletId: D[0].id, hype: '0.05', quote: '10' }] });
-    assert.equal(r.status, 200);
-    const { job } = await r.json();
-    assert.equal(job.data.approveQuote, false);
-    await until(() => ctx.jobs.get('default', job.id).status === 'done');
-    assert.deepEqual(ctx.sends.map((s) => [s.from, s.kind]), [[SRC.address, 'transfer'], [SRC.address, 'transfer']]);
-    assert.equal(Object.keys(ctx.jobs.get('default', job.id).steps).some((k) => k.startsWith('approveQuote')), false);
+    const erc20 = await post(base, '/api/transfer/fund', { scope: 'transfer', quote: QUOTE, approveQuote: true, targets: [{ walletId: D[0].id, hype: '0.05', quote: '10' }] });
+    assert.equal(erc20.status, 400);
+    assert.match((await erc20.json()).error, /HYPE only/);
+    const topup = await post(base, '/api/transfer/fund', { scope: 'transfer', mode: 'topup', targets: [{ walletId: D[0].id, hype: '0.05' }] });
+    assert.equal(topup.status, 400);
+    assert.match((await topup.json()).error, /Top up/);
+    assert.equal(ctx.jobs.list('default', { limit: Infinity }).length, 0);
+    assert.equal(ctx.sends.length, 0);
+    assert.equal(ctx.relayQuotes.length, 0);
   });
 });
 
@@ -250,7 +283,7 @@ test('the pending-send guard watches the scope source: an earlier unconfirmed se
     const old = ctx.jobs.create('default', 'fund', { quote: HYPE0, mode: 'topup', targets: [], dryRun: true });
     ctx.jobs.update('default', old.id, (j) => { j.status = 'failed'; j.steps = { 'hype:x': { status: 'sent', raw: '0xOLD', hash: '0xold', nonce: 5, kind: 'transfer', from } }; });
   };
-  const body = { scope: 'transfer', mode: 'topup', targets: [{ walletId: D[0].id, hype: '0.05' }] };
+  const body = { scope: 'transfer', mode: 'exact', targets: [{ walletId: D[0].id, hype: '0.05' }] };
 
   const blocked = makeCtx({ count: 5 });
   earlier(blocked, SRC.address);
@@ -490,5 +523,22 @@ test('resume of a job that records an unknown scope is a 409, not a 400: the req
     }
     assert.equal(ctx.sends.length, 0);
     assert.equal(ctx.starts.length, 0);
+  });
+});
+
+test('a transfer fund to 24 destination wallets: the route takes them all, the job deposits once per wallet, and Relay is asked to pay each', async () => {
+  const { ks, SRC } = seed();
+  ks.generate(22, { role: 'dest' });
+  const D = ks.walletsWithRole('dest');
+  assert.equal(D.length, 24);
+  const ctx = makeCtx();
+  await withServer(ctx, async (base) => {
+    const r = await post(base, '/api/transfer/fund', { scope: 'transfer', targets: D.map((w) => ({ walletId: w.id, hype: '0.01' })) });
+    assert.equal(r.status, 200);
+    const { job } = await r.json();
+    await until(() => ctx.jobs.get('default', job.id).status === 'done');
+    assert.deepEqual(ctx.sends.map((x) => [x.from, x.to]), D.map((w) => [SRC.address, depositFor(w.address)]));
+    assert.deepEqual(ctx.relayQuotes, D.map((w) => w.address));
+    assert.deepEqual(ctx.starts, [[SRC.address, ...D.map((w) => w.address)]]);
   });
 });

@@ -31,14 +31,14 @@ const COPY = {
     shortTitle: 'The dev wallet is short',
   },
   transfer: {
-    lede: 'Send from the source wallet to the destination wallets. The sends go out one at a time as a job: it can be stopped, and resumed without paying anyone twice.',
+    lede: 'Send through Relay from the source wallet to the destination wallets. The source pays one Relay deposit per wallet; Relay solvers deliver the requested HYPE. The job can be stopped and resumed without paying a completed wallet twice.',
     empty: () => 'Add destination wallets above first.',
     noSource: () => 'No source wallet yet — generate or import one first.',
     sourceOf: "of the source wallet's",
     shortIn: 'in the source wallet. Deposit more, or lower the amounts.',
     budget: 'Source wallet',
     title: 'Send to the destination wallets?',
-    real: 'This sends real funds from the source wallet.',
+    real: 'This sends real funds from the source wallet through Relay. The amount shown is what each destination should receive; Relay fees and gas are paid on top.',
     shortTitle: 'The source wallet is short',
   },
 };
@@ -239,10 +239,16 @@ export default function FundPanel({ scope, step, dev, wallets, quote, dryRun, re
             <label>
               <input type="radio" name={sc.name === 'transfer' ? 'transfer-fund-mode' : 'fund-mode'} checked={mode === 'exact'} onChange={() => setMode('exact')} /> Exact
             </label>
-            <label>
-              <input type="radio" name={sc.name === 'transfer' ? 'transfer-fund-mode' : 'fund-mode'} checked={mode === 'topup'} onChange={() => setMode('topup')} /> Top up to
-            </label>
-            <span className="hint">Top up sends only the difference from what the wallet holds</span>
+            {sc.name === 'transfer' ? (
+              <span className="hint">Relay delivers the exact amount shown to each destination; fees and gas are paid by the source.</span>
+            ) : (
+              <>
+                <label>
+                  <input type="radio" name="fund-mode" checked={mode === 'topup'} onChange={() => setMode('topup')} /> Top up to
+                </label>
+                <span className="hint">Top up sends only the difference from what the wallet holds</span>
+              </>
+            )}
           </div>
 
           <div className="row">
