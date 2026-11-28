@@ -2485,6 +2485,13 @@ tbody tr:hover td {
 tr:last-child td {
   border-bottom: none;
 }
+/* A totals row is the sum of the rows above it, so it is ruled off from them.
+   The rule above drops the last body row's separator, which left "Total"
+   floating under the last wallet as if it were one more of them. Same --rule
+   as the row separators: it divides the table, it does not bound it. */
+tfoot td {
+  border-top: 1px solid var(--rule);
+}
 td.addr {
   font: var(--t-base) var(--data);
   color: var(--dim);
