@@ -1045,6 +1045,14 @@ input[type='radio'] {
 input[type='range'] {
   accent-color: var(--indigo);
 }
+/* The value beside a slider holds the width of its widest reading ("100%"), so
+   dragging from 5% to 100% does not shove the preset buttons sideways. The data
+   face makes 4ch exact: every digit is the same width. */
+.pct-readout {
+  display: inline-block;
+  min-width: 4ch;
+  text-align: right;
+}
 input:hover:not(:disabled),
 select:hover:not(:disabled),
 textarea:hover:not(:disabled) {
