@@ -147,8 +147,11 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
     };
   };
 
+  // `sequence` is what spaces the steps: a grid gap reaches only a container's
+  // direct children, and the panel wrappers below are this root's. A hidden
+  // wrapper is `display: none` and takes no gap.
   return (
-    <div>
+    <div className="sequence">
       <div className="row">
         <span className="ctl-label">Quote</span>
         <select value={quote.address} onChange={(e) => setQuote(e.target.value)} title="the asset the launch is priced in">

@@ -391,7 +391,7 @@
   --lh: 22px;
 
   --pad: 20px;
-  --band: 44px;
+  --band: 40px;
   --row: 32px;
   --cell-y: 10px;
 
@@ -710,19 +710,20 @@ main {
   gap: var(--seq-gap);
 }
 
-/* The step cards are NOT children of the grid above. App.jsx nests Sequence,
-   the guide and all six panels inside one wrapper div so that a single `hidden`
-   can take the whole v1 flow off the page when the (currently disabled) V2 tab
-   is active — and a grid gap only ever spaces a container's DIRECT children.
-   For as long as that wrapper was a plain block the steps sat flush at 0px, and
-   every widening of the gap above went somewhere nobody was looking. Repeating
-   the grid here is what actually separates the steps; the two gaps are the same
-   token on purpose, so the run down the page has one rhythm.
+/* The step cards are NOT children of the grid above. ConsolePage.jsx mounts
+   every panel once inside its own root div, each in a wrapper the active tab
+   toggles with `hidden` — and a grid gap only ever spaces a container's DIRECT
+   children. For as long as that root was a plain block the steps sat flush at
+   0px, the spine painted under the next pane, and every widening of the gap
+   above went somewhere nobody was looking. The root carries this class; the
+   panel wrappers are its direct children, and a hidden one is `display: none`
+   and takes no gap. The two gaps are the same token on purpose, so the run down
+   the page has one rhythm.
 
    `:not([hidden])` is load-bearing, not tidiness. A `display` declaration here
-   outranks the UA sheet's `[hidden] { display: none }`, so without the guard the
-   entire v1 sequence would reappear behind the V2 tab. Guarded, a hidden wrapper
-   still computes to `display: none`. Do not remove it.
+   outranks the UA sheet's `[hidden] { display: none }`, so without the guard a
+   hidden .sequence would reappear. Guarded, a hidden one still computes to
+   `display: none`. Do not remove it.
 
    minmax(0, 1fr) for exactly the reason main has it: the wallet table is wider
    than the measure, and a content-sized column would let it push the page. */
@@ -777,9 +778,9 @@ h2 {
    different products. Strict `section > h2`: a heading nested deeper is not a
    window title and must not bleed.
 
-   ITS HEIGHT IS --band, and it is the one thing the two callers differ on: 30px
-   here, the height of a single silkscreen label, and 40px inside a .stage,
-   which raises the token locally because a step's bar carries a --t-fig heading
+   ITS HEIGHT IS --band, and it is the one thing the two callers differ on: 40px
+   here, sized for a single silkscreen label, and 44px inside a .stage, which
+   raises the token locally because a step's bar carries a --t-fig heading
    rather than a caps tag. Fill, underline, bleed and inset are shared, so they
    remain one product at two sizes — see .stage.
 
@@ -812,12 +813,13 @@ section > h2 {
   margin: 0 calc(var(--pad) * -1) var(--s4);
   border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
   /* OPTICALLY CENTRED, NOT ARITHMETICALLY. `align-items: center` centres the
-     16px LINE BOX in the 30px strip, and a line box is not what the eye reads —
-     the caps are. All-caps 10px type puts its cap box high inside its line, so
-     the label rode 1.5px above the band's centre with 9.5px of air over the caps
-     and 12.5px under the baseline, on every pane in the console. The odd 1px is
-     a cap-height compensation, not a rhythm value: it is the amount that has to
-     come off the bottom for the caps to sit on the middle of the strip. */
+     16px LINE BOX in the strip, and a line box is not what the eye reads — the
+     caps are. All-caps type puts its cap box high inside its line, so in the
+     original 30px strip the label rode 1.5px above the band's centre with 9.5px
+     of air over the caps and 12.5px under the baseline, on every pane in the
+     console. The odd 1px is a cap-height compensation, not a rhythm value: it
+     is the amount that has to come off the bottom for the caps to sit on the
+     middle of the strip. */
   padding: var(--s1) var(--pad) 1px;
   background: var(--band-bg);
   border-bottom: 1px solid var(--rule-strong);
@@ -1895,18 +1897,21 @@ section > h2 .chip svg {
   --node-size: 28px;
   --mark-left: 8px;
   /* THE STEP BAND IS A HEADING BAND, and it is sized for the heading it holds.
-     The global --band (30px) is a silkscreen strip: it fits one 16px caps line,
+     The global --band (40px) is a silkscreen strip: it fits one 16px caps line,
      which is all a plain Section title bar ever carries. A step's bar carries a
-     real heading — a 20px mixed-case title with descenders — and at 30px the
-     'y' of "Create treasury wallet" landed on the band's own underline. 40px is
-     --s10, and it is the only number changed here: `section > h2` takes its
-     min-height from --band and .stage-mark centres the node in it, so the bar,
-     the node and the title all move together and no second copy of the geometry
-     exists to drift. Nothing else reads --band, and no <section> is ever nested
-     inside a .stage, so the local value cannot leak into another pane's title.
-     Fill, underline and edge-to-edge bleed are untouched: the step bar and the
+     real heading — a --t-fig mixed-case title on a 28px line with descenders,
+     lifted by .stage-t's cap-height margin — so it is the BIGGER bar, 44px, and
+     the step reads as the larger window. (When the global band was 30px and
+     this one --s10, the 'y' of "Create treasury wallet" landed on the band's
+     own underline; then the global grew past it and the order inverted.) This
+     is the only number changed here: `section > h2` takes its min-height from
+     --band and .stage-mark centres the node in it, so the bar, the node and the
+     title all move together and no second copy of the geometry exists to
+     drift. Nothing else reads --band, and no <section> is ever nested inside a
+     .stage, so the local value cannot leak into another pane's title. Fill,
+     underline and edge-to-edge bleed are untouched: the step bar and the
      section bar are still one product, one of them sized to a bigger label. */
-  --band: var(--s10);
+  --band: 44px;
   padding-left: var(--gutter);
   /* Breathing room above a scrolled-to step. The topbar is its own grid row,
      not over the scroller (.content), so there is nothing to clear. */
@@ -1926,7 +1931,7 @@ section > h2 .chip svg {
   bottom: 0;
   width: var(--node-size);
   /* Centres the node in the title band, whatever --band currently is — .stage
-     raises it to 40px for the step heading and this follows without a second
+     raises it to 44px for the step heading and this follows without a second
      number to keep in sync. */
   padding-top: calc((var(--band) - var(--node-size)) / 2);
 }
@@ -2026,8 +2031,8 @@ section > h2 .chip svg {
 
    `margin-bottom: var(--s2)` is A CAP-HEIGHT COMPENSATION, not rhythm. The band
    centres its items by LINE BOX, and a line box is not what the eye reads: the
-   ink of a mixed-case line sits low inside its own box, so a 24px line box
-   centred in the 40px bar puts the title's cap line ~4px below the strip's
+   ink of a mixed-case line sits low inside its own box, so a 28px line box
+   centred in the 44px bar puts the title's cap line ~4px below the strip's
    optical centre and drops its descenders onto the underline. A centred flex
    item's margin moves its border box by half, so 8px on the bottom lifts the
    title the 4px it owes — landing the title's ink centre on the node's centre,
