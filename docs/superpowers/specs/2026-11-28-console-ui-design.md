@@ -116,8 +116,9 @@ montra·launcher
   has `tabIndex={-1}`, so it takes focus without entering the tab order.
 - The current step carries `aria-current="step"`; the nav is a `<nav>` with an
   accessible name, and the rows are an `<ol>` of `<li>`s, each holding its
-  button, so assistive tech hears "n of 7". Each row also carries visually
-  hidden state text: "done", "current", or nothing.
+  button, so assistive tech hears "n of 7". A done row carries visually hidden
+  text "done" (ARIA has no word for it); the current row relies on
+  `aria-current="step"`, which screen readers already announce.
 - Each step panel gets `scroll-margin-top` so a scrolled-to heading is not hidden
   under the sticky topbar.
 - Two notions, both derived and never stored, both in the one pure module

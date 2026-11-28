@@ -15,8 +15,9 @@ import { Node } from './Step.jsx';
  * `current` is the one step you are on (`currentStep`): only that row carries
  * `aria-current` and the row emphasis.
  *
- * The rows are an ordered list so assistive tech hears "3 of 7", and each says
- * in words what its node says in colour: "done", "current", or nothing.
+ * The rows are an ordered list so assistive tech hears "3 of 7". A done step
+ * says "done" in hidden text, since ARIA has no word for it; the current one
+ * says nothing extra, because `aria-current="step"` is already announced.
  */
 export default function StepNav({ steps, current, label = 'The order of work' }) {
   if (!steps || !steps.length) return null;
@@ -37,7 +38,7 @@ export default function StepNav({ steps, current, label = 'The order of work' })
       <ol className="side-steps">
         {steps.map((s) => {
           const isCurrent = s.key === current;
-          const said = isCurrent ? 'current' : s.state === 'done' ? 'done' : '';
+          const said = s.state === 'done' ? 'done' : '';
           return (
             <li key={s.key}>
               <button

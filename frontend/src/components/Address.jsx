@@ -43,7 +43,10 @@ export async function copyToClipboard(text) {
     field.setSelectionRange(0, String(text).length);
     const ok = document.execCommand('copy');
     document.body.removeChild(field);
-    if (prev && typeof prev.focus === 'function') prev.focus();
+    // preventScroll: a step <section> is focusable (tabIndex -1), and on browsers
+    // where a click does not focus the button, it is the section that gets focus
+    // back — which would scroll it into view right after a copy.
+    if (prev && typeof prev.focus === 'function') prev.focus({ preventScroll: true });
     return ok === true;
   } catch {
     return false;
