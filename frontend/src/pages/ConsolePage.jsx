@@ -173,6 +173,8 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
             : `${quote.symbol} is an ERC-20 quote: funding sends HYPE for gas and ${quote.symbol} for the buy`}
         </span>
       </div>
+      {/* At the top, where the panels it is about start, not under the records. */}
+      {!loaded && <p className="hint">loading wallets…</p>}
 
       <div hidden={view !== 'transfer'}>
         <BalancesPanel dev={dev} wallets={wallets} quote={quote} explorer={explorer} reload={reload} nums={NUMS} />
@@ -275,7 +277,6 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
       <div hidden={view !== 'launch'}>
         <ActivityPanel credential={credential} admin={admin} me={me} />
       </div>
-      {!loaded && <p className="hint">loading wallets…</p>}
     </div>
   );
 }
