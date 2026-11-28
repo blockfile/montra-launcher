@@ -485,9 +485,10 @@ function build(userId) {
    * Put an archived wallet back into the live keystore.
    *
    * The live store's rules are the live store's rules: an address already
-   * present is refused, and a dev wallet is refused when one already exists,
-   * because the keystore permits exactly one and two would silently make "the
-   * dev wallet" ambiguous. Restoring keeps the original id and createdAt, so a
+   * present is refused, and a dev or source wallet is refused when one of that
+   * role already exists, because the keystore permits exactly one of each
+   * (SINGLETON_ROLES) and two would silently make "the dev wallet" or "the
+   * source wallet" ambiguous. Restoring keeps the original id and createdAt, so a
    * restored wallet is the same wallet to the activity log and to anything
    * holding its id — only `deletedAt` is dropped, because it is no longer true.
    */

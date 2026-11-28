@@ -169,9 +169,11 @@ export const resumeSell = (id) => api(`/sell/${seg(id)}/resume`, 'POST');
 export const jobs = ({ type, limit } = {}) => api(`/jobs${qs({ type, limit })}`);
 
 /**
- * Download the private keys of the dev and bundle wallets as a file.
+ * Download one scope's private keys as a file: the dev and bundle wallets
+ * (scope 'launch') or the source and destination wallets (scope 'transfer').
  *
- *   role       one tier only: 'dev' or 'bundle'.
+ *   scope      REQUIRED: 'launch' or 'transfer'. Never defaulted.
+ *   role       one tier only: 'dev' or 'bundle' on launch, 'source' or 'dest' on transfer.
  *   walletIds  exactly these wallets (the table's ticked rows). Wins over role;
  *              an empty list is treated as no selection, so a mis-wired caller
  *              cannot silently widen the file.

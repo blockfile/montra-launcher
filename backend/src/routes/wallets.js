@@ -240,10 +240,12 @@ module.exports = function walletRoutes(ctx) {
     }
   });
 
-  // POST /api/wallets/backup: the dev and bundle wallets' private keys, for an
-  // offline backup. Three shapes: (neither) every wallet; { role } one tier
-  // ('dev' or 'bundle'); { walletIds } exactly those rows, intersected with the
-  // floor, so a foreign id can only export fewer. Same two locks as /wallets/export.
+  // POST /api/wallets/backup: one scope's private keys, for an offline backup:
+  // the dev and bundle wallets (scope launch, the default) or the source and
+  // dest wallets (scope transfer). Three shapes: (neither) every wallet of the
+  // scope; { role } one tier of it ('dev' or 'bundle'; 'source' or 'dest');
+  // { walletIds } exactly those rows, intersected with the scope's floor, so a
+  // foreign id can only export fewer. Same two locks as /wallets/export.
   router.post('/wallets/backup', requireApiKey, requireAuthConfigured, (req, res, next) => {
     try {
       const body = req.body || {};

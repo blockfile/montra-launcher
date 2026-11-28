@@ -60,6 +60,18 @@ export function describeJob(job) {
   return d.dryRun ? `${what} · dry run` : what;
 }
 
+/**
+ * Whose wallets a fund or sweep job moves: 'Launch' (the dev and bundle wallets) or 'Transfer'
+ * (the source and destinations), as the server reads the job's scope (none = launch). null for
+ * any other kind, and for a scope the server does not know (it refuses to resume that job).
+ */
+export function jobTab(job) {
+  if (!job || (job.type !== 'fund' && job.type !== 'sweep')) return null;
+  const scope = job.data && job.data.scope;
+  if (scope === undefined || scope === null || scope === '' || scope === 'launch') return 'Launch';
+  return scope === 'transfer' ? 'Transfer' : null;
+}
+
 const TONES = { done: 'ok', running: 'wait', 'needs-reconcile': 'wait', failed: 'bad' };
 
 /** A job status as a console tone (ok, wait, bad, none). */

@@ -59,8 +59,9 @@ export function tabWallets(wallets, scope) {
  *   { walletIds } — exactly those, intersected with the floor (wins over role).
  *                   An empty array is a real, empty selection: treating it as
  *                   "all" is how a scoped export quietly becomes a whole one.
- *   { role }      — one tier: 'dev' or 'bundle'. Any other role matches nothing.
- *   neither       — every wallet.
+ *   { role }      — one tier: 'dev' or 'bundle' on launch, 'source' or 'dest' on
+ *                   transfer. Any other role matches nothing.
+ *   neither       — every wallet of the scope.
  *
  * Returns { kind, wallets, tabCount } — tabCount is the floor's size, so a
  * filtered dialog can say "N of M" without recomputing it.

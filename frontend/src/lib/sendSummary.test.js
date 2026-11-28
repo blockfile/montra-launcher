@@ -38,3 +38,14 @@ test('values above 2^53 sum exactly', () => {
   const s = sendSummary({ sourceHype: '0', amounts: [big, big] });
   assert.equal(s.totalWei, 18014398509481986n);
 });
+
+test('a wallet sent only the quote is a recipient too, so "N of M" agrees with "Sending N wallets"', () => {
+  const s = sendSummary({ sourceHype: '100', amounts: ['10', '0', '', '0'], quoteAmounts: ['0', '5', '', '-1'] });
+  assert.equal(s.recipients, 2);
+  assert.equal(s.of, 4);
+  assert.equal(s.totalWei, 10n, 'the HYPE total is still HYPE only');
+  // Both on one row counts once.
+  assert.equal(sendSummary({ sourceHype: '1', amounts: ['3'], quoteAmounts: ['4'] }).recipients, 1);
+  // Without quote amounts, HYPE alone decides, as before.
+  assert.equal(sendSummary({ sourceHype: '1', amounts: ['0', '2'] }).recipients, 1);
+});

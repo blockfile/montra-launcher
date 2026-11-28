@@ -5,14 +5,17 @@ import Modal from './Modal.jsx';
 import { assertBackupScope, describeBackup, resolveBackupScope } from './backupScope.js';
 
 /**
- * "Download backup": the dev and bundle wallets' private keys, in one file, for
- * the operator to keep offline. A backup is what makes a delete survivable, so it
- * is drawn wherever a wallet can be deleted, and each place hands it the keys it
- * is standing in front of.
+ * "Download backup": one tab's private keys, in one file, for the operator to
+ * keep offline: the dev and bundle wallets on Launch, the source and destination
+ * wallets on Transfer, never both. A backup is what makes a delete survivable, so
+ * it is drawn wherever a wallet can be deleted, and each place hands it the keys
+ * it is standing in front of.
  *
  * THREE SHAPES, ONE DIALOG, the same three /api/wallets/backup accepts:
- *   default        every wallet: the dev wallet and the bundle wallets.
- *   { role }       one tier only (the dev wallet, or the bundle wallets).
+ *   default        every wallet of the scope: the dev wallet and the bundle
+ *                  wallets, or the source wallet and the destination wallets.
+ *   { role }       one tier only (the dev wallet or the bundle wallets; the
+ *                  source wallet or the destination wallets).
  *   { walletIds }  exactly the rows ticked in the wallets table.
  * The dialog states the exact count and the exact tier every time, because the
  * count is the only thing that tells an operator which file they are holding.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { jobActions, ROUTES, visibleJobs, jobIdIn, describeJob, whenOf, statusTone } from './recentJobs.js';
+import { jobActions, ROUTES, visibleJobs, jobIdIn, describeJob, whenOf, statusTone, jobTab } from './recentJobs.js';
 
 test('Resume is offered in the states each kind can be resumed in; Stop only while running, never for a launch', () => {
   for (const type of ['fund', 'sweep', 'sell']) {
@@ -66,4 +66,17 @@ test('a job status reads in the console tones', () => {
   assert.equal(statusTone('needs-reconcile'), 'wait');
   assert.equal(statusTone('failed'), 'bad');
   for (const s of ['stopped', 'created', 'planned', undefined]) assert.equal(statusTone(s), 'none');
+});
+
+test('a fund or sweep job names the tab whose wallets it moves; other kinds name none', () => {
+  assert.equal(jobTab({ type: 'fund', data: { scope: 'transfer' } }), 'Transfer');
+  assert.equal(jobTab({ type: 'sweep', data: { scope: 'transfer' } }), 'Transfer');
+  assert.equal(jobTab({ type: 'fund', data: { scope: 'launch' } }), 'Launch');
+  // A job saved before scopes has none: it is a launch job, as the server reads it.
+  assert.equal(jobTab({ type: 'sweep', data: {} }), 'Launch');
+  assert.equal(jobTab({ type: 'fund' }), 'Launch');
+  // A scope the server does not know is not claimed for either tab.
+  assert.equal(jobTab({ type: 'fund', data: { scope: 'nope' } }), null);
+  for (const type of ['launch', 'sell', 'other']) assert.equal(jobTab({ type, data: { scope: 'transfer' } }), null, type);
+  assert.equal(jobTab(null), null);
 });

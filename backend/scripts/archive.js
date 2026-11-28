@@ -130,9 +130,9 @@ function list(userId) {
  * Put one back in the live keystore.
  *
  * Every refusal the old route had is still enforced, because none of them ever
- * lived in the route: a duplicate address, a second dev wallet, and an archived
- * key that no longer derives the address it is filed under are all checked by
- * keystore.restore(). Moving the surface could not lose them.
+ * lived in the route: a duplicate address, a second dev or source wallet, and an
+ * archived key that no longer derives the address it is filed under are all
+ * checked by keystore.restore(). Moving the surface could not lose them.
  */
 function restore(userId, id) {
   let back;

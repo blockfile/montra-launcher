@@ -18,7 +18,16 @@ const conflict = (message) => Object.assign(new Error(message), { status: 409 })
 // The server-side command that puts a deleted wallet back (backend/scripts/archive.js). A restore
 // keeps the wallet's id, so the job that names it can then be resumed.
 const restoreCommand = (user, walletId) => `npm run archive:restore -- ${walletId}${user && user !== 'default' ? ` --user ${user}` : ''}`;
-// What the scope's target wallets are called to the user.
+// The scope a saved job records decides its resume, never the request's; a record saved before
+// scopes has none and is launch. One naming a scope this server does not know is the record's
+// fault, not the request's, so it is a 409, not scopeOf's 400.
+function jobScope(job) {
+  try {
+    return scopeOf(job.data && job.data.scope);
+  } catch {
+    throw conflict(`this job records an unknown scope (${JSON.stringify(job.data.scope)}); it cannot be resumed`);
+  }
+}
 // A saved job is trusted no further than the keystore: every wallet it names must still be one of
 // the scope's targets (and a fund target's recorded address must be that wallet's). Otherwise refuse.
 // A wallet gone from the keystore was deleted, and a pending send from that job blocks every new
@@ -37,6 +46,7 @@ function assertJobTargets(ks, scope, entries, user) {
     }
   }
 }
+// What the scope's target wallets are called to the user.
 const targetName = (scope) => (scope.targets === 'bundle' ? 'bundle' : 'destination');
 // A job pays from (fund) or sweeps into (sweep) the source it was created for, never a wallet that
 // replaced it since: the operator confirmed that address, not the role. A job saved before
@@ -105,8 +115,7 @@ module.exports = function transferRoutes(ctx) {
       assertSameMode(ctx, job);
       await assertSendsOpen(ctx);
       const ks = keystoreFor(req.user.id);
-      // The job's own scope decides, never the request's. A record saved before scopes has none: launch.
-      const scope = scopeOf(job.data.scope);
+      const scope = jobScope(job);
       const src = sourceWallet(ks, scope);
       assertJobSource(job, src);
       assertJobTargets(ks, scope, job.data.targets, req.user.id);
@@ -157,7 +166,7 @@ module.exports = function transferRoutes(ctx) {
       assertSameMode(ctx, job);
       await assertSendsOpen(ctx);
       const ks = keystoreFor(req.user.id);
-      const scope = scopeOf(job.data.scope);
+      const scope = jobScope(job);
       assertJobSource(job, sourceWallet(ks, scope));
       assertJobTargets(ks, scope, job.data.walletIds.map((walletId) => ({ walletId })), req.user.id);
       const byId = new Map(targetWallets(ks, scope).map((w) => [w.id, w.address]));

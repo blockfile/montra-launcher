@@ -476,3 +476,19 @@ test('a job whose recorded source is the current one resumes, whatever the case 
     assert.deepEqual(ctx.sends.map((s) => [s.from, s.to]), [[SRC.address, D[0].address], [B[0].address, DEV.address]]);
   });
 });
+
+test('resume of a job that records an unknown scope is a 409, not a 400: the request was fine', async () => {
+  const { D } = seed();
+  const ctx = makeCtx();
+  const fund = failedJob(ctx, 'fund', { scope: 'nope', quote: HYPE0, mode: 'exact', approveQuote: false, targets: [{ walletId: D[0].id, address: D[0].address, hypeWei: '1000', quoteWei: '0' }] });
+  const sweep = failedJob(ctx, 'sweep', { scope: 'nope', walletIds: [D[0].id], tokens: [] });
+  await withServer(ctx, async (base) => {
+    for (const p of [`/api/transfer/fund/${fund.id}/resume`, `/api/transfer/sweep/${sweep.id}/resume`]) {
+      const r = await post(base, p, {});
+      assert.equal(r.status, 409);
+      assert.match((await r.json()).error, /^this job records an unknown scope/);
+    }
+    assert.equal(ctx.sends.length, 0);
+    assert.equal(ctx.starts.length, 0);
+  });
+});

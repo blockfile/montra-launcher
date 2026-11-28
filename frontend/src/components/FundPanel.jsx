@@ -22,6 +22,7 @@ const COPY = {
   launch: {
     lede: 'Fund the bundle wallets straight from the dev wallet. The sends go out one at a time as a job: it can be stopped, and resumed without paying anyone twice.',
     empty: (nums) => `Generate bundle wallets in step ${nums.wallets} on the Launch tab first.`,
+    noSource: (nums) => `No dev wallet yet — generate or import one in step ${nums.dev || 1}.`,
     sourceOf: "of the dev wallet's",
     shortIn: 'in the dev wallet. Deposit more, or lower the amounts.',
     budget: 'Dev wallet',
@@ -32,6 +33,7 @@ const COPY = {
   transfer: {
     lede: 'Send from the source wallet to the destination wallets. The sends go out one at a time as a job: it can be stopped, and resumed without paying anyone twice.',
     empty: () => 'Add destination wallets above first.',
+    noSource: () => 'No source wallet yet — generate or import one first.',
     sourceOf: "of the source wallet's",
     shortIn: 'in the source wallet. Deposit more, or lower the amounts.',
     budget: 'Source wallet',
@@ -136,9 +138,12 @@ export default function FundPanel({ scope, step, dev, wallets, quote, dryRun, re
   const shortQuote = erc20 && plan.needQuote > devQuote ? plan.needQuote - devQuote : 0n;
   const short = shortHype > 0n || shortQuote > 0n;
 
-  // The From → To line: what the rows say, before gas, weighed against the source.
-  const route = sendSummary({ sourceHype: dev && dev.hype, amounts: sentAmounts({ mode, wallets, entries, decimals: 18, field: 'hype' }) });
-  const quoteRoute = sendSummary({ sourceHype: dev && dev.quote, amounts: sentAmounts({ mode, wallets, entries, decimals, field: 'quote' }) });
+  // The From → To line: what the rows say, before gas, weighed against the source. A wallet sent
+  // only the ERC-20 quote is still one of the "N of M" wallets.
+  const hypeSent = sentAmounts({ mode, wallets, entries, decimals: 18, field: 'hype' });
+  const quoteSent = sentAmounts({ mode, wallets, entries, decimals, field: 'quote' });
+  const route = sendSummary({ sourceHype: dev && dev.hype, amounts: hypeSent, quoteAmounts: erc20 ? quoteSent : [] });
+  const quoteRoute = sendSummary({ sourceHype: dev && dev.quote, amounts: quoteSent });
 
   function split(column) {
     const total = column === 'hype' ? hypeTotal : quoteTotal;
@@ -422,7 +427,12 @@ export default function FundPanel({ scope, step, dev, wallets, quote, dryRun, re
             >
               Resume
             </Busy>
-            {nothing && <span className="hint">enter an amount for at least one wallet</span>}
+            {/* Start is disabled without a source: say why, before anything about amounts. */}
+            {!dev ? (
+              <span className="hint">{copy.noSource(nums)}</span>
+            ) : (
+              nothing && <span className="hint">enter an amount for at least one wallet</span>
+            )}
           </div>
 
           <JobTable job={job} rows={rows} columns={columns} />

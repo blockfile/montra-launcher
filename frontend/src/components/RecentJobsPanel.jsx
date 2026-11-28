@@ -2,7 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import * as api from '../api.js';
 import Section, { Busy } from './Section.jsx';
 import Modal, { Fact } from './Modal.jsx';
-import { jobActions, ROUTES, visibleJobs, jobIdIn, describeJob, whenOf, statusTone } from '../lib/recentJobs.js';
+import { jobActions, ROUTES, visibleJobs, jobIdIn, describeJob, whenOf, statusTone, jobTab } from '../lib/recentJobs.js';
 
 const TYPES = ['fund', 'sweep', 'launch', 'sell'];
 
@@ -129,13 +129,14 @@ export default function RecentJobsPanel({ dryRun, report }) {
             <tbody>
               {jobs.map((job) => {
                 const can = jobActions(job);
+                const tab = jobTab(job);
                 return (
                   <tr key={job.id} className={job.id === named ? 'is-named' : undefined} aria-current={job.id === named ? 'true' : undefined}>
                     <td className="job-id">
                       <span className="mono">{job.id}</span>
                       <div className="hint">
                         {job.type}
-                        {job.type === 'fund' || job.type === 'sweep' ? ` · ${job.data && job.data.scope === 'transfer' ? 'Transfer' : 'Launch'}` : ''} · {whenOf(job.createdAt)}
+                        {tab ? ` · ${tab}` : ''} · {whenOf(job.createdAt)}
                       </div>
                     </td>
                     <td className="job-status">
@@ -191,6 +192,7 @@ export default function RecentJobsPanel({ dryRun, report }) {
               {confirm.id}
             </Fact>
             <Fact label="Type">{confirm.type}</Fact>
+            {jobTab(confirm) && <Fact label="Wallets">{jobTab(confirm)} tab</Fact>}
             <Fact label="Status">{confirm.status}</Fact>
             <Fact label="What">{describeJob(confirm)}</Fact>
             <Fact label="Created">{whenOf(confirm.createdAt)}</Fact>
