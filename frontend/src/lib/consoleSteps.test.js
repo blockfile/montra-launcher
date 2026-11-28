@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { STEPS, VIEWS, stepState, visibleSteps, stepModel } from './consoleSteps.js';
+import { STEPS, VIEWS, stepState, visibleSteps, stepModel, currentStep } from './consoleSteps.js';
 
 const NONE = { hasDev: false, walletCount: 0, launched: false, hasToken: false };
 
@@ -78,11 +78,84 @@ test('stepModel carries the state onto each visible step', () => {
   assert.equal(model[0].title, STEPS[0].title);
 });
 
-test('stepModel on the transfer view numbers nothing', () => {
+test('stepModel on the transfer view is fund then sweep', () => {
   const model = stepModel('transfer', { ...NONE, hasDev: true, walletCount: 3 });
   assert.deepEqual(model.map((s) => s.key), ['fund', 'sweep']);
 });
 
 test('VIEWS names both views', () => {
   assert.deepEqual([...VIEWS].sort(), ['launch', 'transfer']);
+});
+
+// ── the one current step ────────────────────────────────────────────────────
+// Each step's own state can be `now` for several steps at once; the current
+// step is a separate, single answer to "which one am I on".
+
+const READY_TO_FUND = { hasDev: true, walletCount: 3, funded: false, launched: false, hasToken: false };
+
+test('with no dev wallet, the current step is the dev wallet, whatever else is true', () => {
+  assert.equal(currentStep({ ...NONE, funded: false }), 'dev');
+  assert.equal(currentStep({ hasDev: false, walletCount: 3, funded: true, launched: true, hasToken: true }), 'dev');
+});
+
+test('with a dev wallet and no bundle wallets, the current step is the bundle wallets', () => {
+  assert.equal(currentStep({ ...NONE, hasDev: true }), 'wallets');
+});
+
+test('with wallets that are not all funded and no launch, the current step is funding', () => {
+  assert.equal(currentStep(READY_TO_FUND), 'fund');
+});
+
+test('with every wallet funded and no launch, the current step is the launch', () => {
+  assert.equal(currentStep({ ...READY_TO_FUND, funded: true }), 'launch');
+});
+
+test('once the token in play has launched, the current step is selling', () => {
+  assert.equal(currentStep({ ...READY_TO_FUND, launched: true, hasToken: true }), 'sell');
+  assert.equal(currentStep({ ...READY_TO_FUND, funded: true, launched: true, hasToken: true }), 'sell');
+});
+
+test('the result and the sweep are never the current step', () => {
+  for (const hasDev of [false, true])
+    for (const walletCount of [0, 3])
+      for (const funded of [false, true])
+        for (const launched of [false, true])
+          for (const hasToken of [false, true]) {
+            const k = currentStep({ hasDev, walletCount, funded, launched, hasToken });
+            assert.notEqual(k, 'result');
+            assert.notEqual(k, 'sweep');
+          }
+});
+
+test('every combination of facts has exactly one current step, and it is a real step', () => {
+  const keys = STEPS.map((s) => s.key);
+  let seen = 0;
+  for (const hasDev of [false, true])
+    for (const walletCount of [0, 3])
+      for (const funded of [false, true])
+        for (const launched of [false, true])
+          for (const hasToken of [false, true]) {
+            const facts = { hasDev, walletCount, funded, launched, hasToken };
+            const k = currentStep(facts);
+            assert.equal(typeof k, 'string', JSON.stringify(facts));
+            assert.equal(keys.filter((x) => x === k).length, 1, `${JSON.stringify(facts)} -> ${k}`);
+            seen += 1;
+          }
+  assert.equal(seen, 32);
+});
+
+test('currentStep normalises its facts the way stepState does', () => {
+  assert.equal(currentStep(), 'dev');
+  assert.equal(currentStep({}), 'dev');
+  assert.equal(currentStep({ hasDev: 1, walletCount: '3' }), 'fund');
+  assert.equal(currentStep({ hasDev: 1, walletCount: 'lots' }), 'wallets');
+  assert.equal(currentStep({ hasDev: true, walletCount: 3, funded: 'yes' }), 'launch');
+});
+
+test('the current step does not change any step\'s own state', () => {
+  const f = { hasDev: true, walletCount: 3, funded: true, launched: true, hasToken: true };
+  assert.equal(currentStep(f), 'sell');
+  // Several steps are still `now` at once; that is each step's own state.
+  const now = STEPS.filter((s) => stepState(s.key, f) === 'now').map((s) => s.key);
+  assert.deepEqual(now, ['fund', 'result', 'sell', 'sweep']);
 });

@@ -115,10 +115,24 @@ montra·launcher
   accessible name.
 - Each step panel gets `scroll-margin-top` so a scrolled-to heading is not hidden
   under the sticky topbar.
-- A step's state is derived, never stored: `done` when its precondition is
-  satisfied (a dev wallet exists, wallets exist, a launch landed), `now` for the
-  first step that is not done, `later` after it. This is the same `stateOf`
-  logic the pages use today, moved into one pure module.
+- Two notions, both derived and never stored, both in the one pure module
+  `lib/consoleSteps.js`:
+  - **Each step's own state** (`stepState`): `done` when what the step produces
+    exists (a dev wallet, bundle wallets, a launch of the token in play); `now`
+    when the step is ready and not done; `later` otherwise. Funding, the result,
+    selling and the sweep are never `done`, because each can be run again.
+    Several steps can be `now` at once. The panel nodes and the sidebar nodes
+    draw this state.
+  - **The current step** (`currentStep`), exactly one: no dev wallet → Dev
+    wallet; no bundle wallets → Bundle wallets; not launched → Launch if every
+    bundle wallet is funded, else Fund; otherwise → Sell. Result is a readout
+    and Sweep back the wind-down, so neither is ever current. Only the current
+    row carries `aria-current="step"` and the row emphasis (ink, weight 500); a
+    `now` row that is not current is marked by its node alone.
+  - "Launched" means the token in the box has a launch record (matched by
+    address, case-insensitive), not that any launch was ever recorded. "Funded"
+    means bundle wallets exist and every one's HYPE balance was read and is
+    positive.
 
 ### 1.5 New and changed files
 

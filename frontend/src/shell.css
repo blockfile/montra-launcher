@@ -231,12 +231,16 @@
   background: var(--panel-hi);
   color: var(--ink);
 }
-.side-step.is-now {
-  color: var(--ink);
-  font-weight: 500;
-}
 .side-step.is-later {
   color: var(--dimmer);
+}
+/* ONE ROW IS CURRENT. Several steps can be `now` at once (funding and the sweep
+   never finish), so a `now` row's state is carried by its node alone and the
+   row's ink and weight go to the single step currentStep() names. After
+   .is-later, so it wins on a row that is both. */
+.side-step.is-current {
+  color: var(--ink);
+  font-weight: 500;
 }
 .side-step-t {
   overflow: hidden;

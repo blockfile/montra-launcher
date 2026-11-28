@@ -9,8 +9,12 @@ import { Node } from './Step.jsx';
  *
  * Scrolling honours the operating system's reduced-motion setting: a long smooth
  * scroll is exactly the kind of movement that setting exists to stop.
+ *
+ * Each node draws its step's own state, and several can be `now` at once.
+ * `current` is the one step you are on (`currentStep`): only that row carries
+ * `aria-current` and the row emphasis.
  */
-export default function StepNav({ steps, label = 'The order of work' }) {
+export default function StepNav({ steps, current, label = 'The order of work' }) {
   if (!steps || !steps.length) return null;
 
   const jump = (id) => {
@@ -26,8 +30,8 @@ export default function StepNav({ steps, label = 'The order of work' }) {
         <button
           key={s.key}
           type="button"
-          className={`side-step is-${s.state}`}
-          aria-current={s.state === 'now' ? 'step' : undefined}
+          className={`side-step is-${s.state}${s.key === current ? ' is-current' : ''}`}
+          aria-current={s.key === current ? 'step' : undefined}
           onClick={() => jump(s.id)}
           title={s.detail}
         >

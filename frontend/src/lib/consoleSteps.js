@@ -96,6 +96,17 @@ const DONE = {
   sweep: () => false,
 };
 
+// Every reader of the facts sees the same shape, whatever the caller passed.
+function normalise(facts = {}) {
+  return {
+    hasDev: Boolean(facts.hasDev),
+    walletCount: Number(facts.walletCount) || 0,
+    funded: Boolean(facts.funded),
+    launched: Boolean(facts.launched),
+    hasToken: Boolean(facts.hasToken),
+  };
+}
+
 /**
  * `done` | `now` | `later` for one step.
  *
@@ -104,15 +115,27 @@ const DONE = {
  * must not be locked out of their own wallets by a presentation layer.
  */
 export function stepState(key, facts = {}) {
-  const f = {
-    hasDev: Boolean(facts.hasDev),
-    walletCount: Number(facts.walletCount) || 0,
-    launched: Boolean(facts.launched),
-    hasToken: Boolean(facts.hasToken),
-  };
+  const f = normalise(facts);
   if (!BY_KEY.has(key)) return 'later';
   if (DONE[key](f)) return 'done';
   return READY[key](f) ? 'now' : 'later';
+}
+
+/**
+ * The one step you are on, as a key. Several steps can be `now` at once (funding
+ * and the sweep are never done, and both open as soon as wallets exist); this is
+ * the single answer the sidebar marks as current.
+ *
+ * Result and Sweep are never it: the result is a readout of a launch, not
+ * something you do, and the sweep is the wind-down after selling, so once the
+ * token in play has launched you are on Sell.
+ */
+export function currentStep(facts = {}) {
+  const f = normalise(facts);
+  if (!f.hasDev) return 'dev';
+  if (f.walletCount === 0) return 'wallets';
+  if (!f.launched) return f.funded ? 'launch' : 'fund';
+  return 'sell';
 }
 
 /** The steps one view shows, in the order of work. An unknown view shows none. */

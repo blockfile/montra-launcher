@@ -8,7 +8,7 @@ import { shortAddress } from './format.js';
 import Toaster from './components/Toaster.jsx';
 import ConsolePage from './pages/ConsolePage.jsx';
 import StepNav from './components/StepNav.jsx';
-import { stepModel } from './lib/consoleSteps.js';
+import { currentStep, stepModel } from './lib/consoleSteps.js';
 
 const PAGE_TITLE = { transfer: 'Transfer', launch: 'Launch' };
 const PAGE_KEY = 'montra-launcher.page';
@@ -42,9 +42,11 @@ export default function App() {
   const [menu, setMenu] = useState(null);
   const [quote, setQuote] = useState(HYPE);
   const [key, setKey] = useState(getApiKey);
-  const [facts, setFacts] = useState({ hasDev: false, walletCount: 0, launched: false, hasToken: false });
+  const [facts, setFacts] = useState({ hasDev: false, walletCount: 0, funded: false, launched: false, hasToken: false });
   // Always the launch model: the rows are the Launch flow's contents.
   const navSteps = useMemo(() => stepModel('launch', facts), [facts]);
+  // Several rows can be `now`; exactly one is the step you are on.
+  const current = currentStep(facts);
 
   const setPage = (p) => {
     setPageState(p);
@@ -124,7 +126,7 @@ export default function App() {
               </button>
               {/* The steps belong to the Launch flow, so they appear only while it is
                   the open tab: on Transfer there is no sequence to be in the middle of. */}
-              {page === 'launch' && <StepNav steps={navSteps} />}
+              {page === 'launch' && <StepNav steps={navSteps} current={current} />}
               <button
                 type="button"
                 className={page === 'transfer' ? 'side-item is-on' : 'side-item'}

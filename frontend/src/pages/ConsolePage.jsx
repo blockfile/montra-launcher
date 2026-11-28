@@ -16,6 +16,7 @@ import RecentJobsPanel from '../components/RecentJobsPanel.jsx';
 import HistoryPanel from '../components/HistoryPanel.jsx';
 import ActivityPanel from '../components/ActivityPanel.jsx';
 import { loadId, saveId } from '../lib/savedJob.js';
+import { isPositive } from '../lib/amounts.js';
 import { STEPS, stepModel, stepState, visibleSteps } from '../lib/consoleSteps.js';
 
 const { isAddress } = units;
@@ -112,30 +113,35 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
 
   const hasDev = Boolean(dev);
   const walletCount = wallets.length;
-  const launched = history.length > 0;
+  // Every bundle wallet holds HYPE. A balance that was not read is not funded.
+  const funded = walletCount > 0 && wallets.every((w) => isPositive(w.hype));
   const hasToken = isAddress(token);
-  // The symbol is read off the launch history by address, never stored beside the
-  // token, so it cannot describe a different token than the one in the box.
-  const tokenSymbol = useMemo(() => {
-    if (!hasToken) return '';
+  // The launch record of the token in the box, matched by address. Its symbol and
+  // whether it launched are both read off it, never stored beside the token, so
+  // neither can describe a different token than the one in the box — and an old
+  // launch of some other token does not mark this run's launch as done.
+  const tokenLaunch = useMemo(() => {
+    if (!hasToken) return null;
     const want = token.toLowerCase();
-    const hit = history.find((l) => l && l.token && String(l.token).toLowerCase() === want);
-    return (hit && hit.params && hit.params.symbol) || '';
+    return history.find((l) => l && l.token && String(l.token).toLowerCase() === want) || null;
   }, [history, token, hasToken]);
+  const launched = Boolean(tokenLaunch);
+  const tokenSymbol = (tokenLaunch && tokenLaunch.params && tokenLaunch.params.symbol) || '';
   // Primitive deps, not an object, so reporting upward cannot loop.
   useEffect(() => {
-    if (onFacts) onFacts({ hasDev, walletCount, launched, hasToken });
-  }, [onFacts, hasDev, walletCount, launched, hasToken]);
+    if (onFacts) onFacts({ hasDev, walletCount, funded, launched, hasToken });
+  }, [onFacts, hasDev, walletCount, funded, launched, hasToken]);
+  const facts = { hasDev, walletCount, funded, launched, hasToken };
 
   const visible = visibleSteps(view);
   const show = (key) => visible.some((s) => s.key === key);
-  const model = stepModel(view, { hasDev, walletCount, launched, hasToken });
+  const model = stepModel(view, facts);
   const byKey = new Map(model.map((s) => [s.key, s]));
   const lastKey = visible.length ? visible[visible.length - 1].key : null;
   // On the transfer view two operations in no fixed order are not a procedure,
   // so the number is dropped and only the title and state remain.
   const step = (key) => {
-    const s = byKey.get(key) || { ...STEPS.find((x) => x.key === key), state: stepState(key, { hasDev, walletCount, launched, hasToken }) };
+    const s = byKey.get(key) || { ...STEPS.find((x) => x.key === key), state: stepState(key, facts) };
     const numbered = view !== 'transfer';
     return {
       n: numbered ? s.n : null,
