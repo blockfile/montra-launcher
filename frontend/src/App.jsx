@@ -7,6 +7,7 @@ import { getApiKey, setApiKey } from './api.js';
 import { shortAddress } from './format.js';
 import Toaster from './components/Toaster.jsx';
 import ConsolePage from './pages/ConsolePage.jsx';
+import StepNav from './components/StepNav.jsx';
 import { stepModel } from './lib/consoleSteps.js';
 
 const PAGE_TITLE = { transfer: 'Transfer', launch: 'Launch' };
@@ -44,7 +45,7 @@ export default function App() {
   const [quote, setQuote] = useState(HYPE);
   const [key, setKey] = useState(getApiKey);
   const [facts, setFacts] = useState({ hasDev: false, walletCount: 0, launched: false, hasToken: false });
-  // Not drawn until the sidebar nav is wired to it.
+  // Always the launch model: the rows are the Launch flow's contents.
   const navSteps = useMemo(() => stepModel('launch', facts), [facts]);
 
   const setPage = (p) => {
@@ -117,19 +118,22 @@ export default function App() {
               <div className="side-label">Pages</div>
               <button
                 type="button"
-                className={page === 'transfer' ? 'side-item is-on' : 'side-item'}
-                onClick={() => setPage('transfer')}
-              >
-                <LuArrowRightLeft size={16} aria-hidden="true" />
-                Transfer
-              </button>
-              <button
-                type="button"
                 className={page === 'launch' ? 'side-item is-on' : 'side-item'}
                 onClick={() => setPage('launch')}
               >
                 <LuRocket size={16} aria-hidden="true" />
                 Launch
+              </button>
+              {/* The steps belong to the Launch flow, so they appear only while it is
+                  the open tab: on Transfer there is no sequence to be in the middle of. */}
+              {page === 'launch' && <StepNav steps={navSteps} />}
+              <button
+                type="button"
+                className={page === 'transfer' ? 'side-item is-on' : 'side-item'}
+                onClick={() => setPage('transfer')}
+              >
+                <LuArrowRightLeft size={16} aria-hidden="true" />
+                Transfer
               </button>
             </nav>
             <div className="side-foot">

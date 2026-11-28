@@ -199,6 +199,49 @@
   font-weight: 700;
 }
 
+/* THE STEPS, UNDER THE TAB THEY BELONG TO. Indented past the caret gutter so
+   the eye reads them as contents of the Launch row rather than as siblings of
+   it, and quieter than a tab: this is a map of one page, not a second page. */
+.side-steps {
+  display: flex;
+  flex-direction: column;
+  padding: var(--s1) 0 var(--s2);
+}
+.side-step {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  width: 100%;
+  min-height: var(--row);
+  padding: 0 var(--s2) 0 calc(var(--nav-gutter) + var(--s3));
+  border: 0;
+  border-radius: var(--radius-sm, var(--radius));
+  background: none;
+  color: var(--dim);
+  font: var(--t-small) var(--sans);
+  letter-spacing: var(--ls-body);
+  text-align: left;
+  white-space: nowrap;
+  overflow: hidden;
+  cursor: pointer;
+  transition: background var(--dur-fast) var(--ease), color var(--dur-fast) var(--ease);
+}
+.side-step:hover {
+  background: var(--panel-hi);
+  color: var(--ink);
+}
+.side-step.is-now {
+  color: var(--ink);
+  font-weight: 500;
+}
+.side-step.is-later {
+  color: var(--dimmer);
+}
+.side-step-t {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 /* THE RAIL — the live-mode channel. Indigo while the server broadcasts
    nothing; the whole set turns vermilion and thickens the instant the console
    can spend. See .app-shell.is-live below. */

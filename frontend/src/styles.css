@@ -1873,7 +1873,7 @@ section > h2 .chip svg {
   padding-left: var(--gutter);
   /* Cleared for the sticky top bar, so a station link does not land its own
      heading underneath it. */
-  scroll-margin-top: calc(var(--topbar-h) + var(--s3));
+  scroll-margin-top: calc(var(--topbar-h) + var(--s4));
 }
 /* The band bleeds past the gutter as well as past the body inset, so the pane's
    title strip spans the full width of the window it titles. */
