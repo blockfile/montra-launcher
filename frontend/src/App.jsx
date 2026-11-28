@@ -29,10 +29,8 @@ function savedPage() {
 /**
  * The animation feature set, declared once for the whole console.
  *
- * domMax is the smallest set that still carries layout animation, which the
- * marker travelling between stations needs: nothing in CSS can move an element
- * between two different parents. Everything on the page is legible without a
- * single frame of movement, and reducedMotion="user" switches it all off when
+ * LazyMotion is strict, so every `m` component takes its features from here.
+ * Everything on the page is legible without a single frame of movement, and reducedMotion="user" switches it all off when
  * the operating system asks.
  */
 const animation = domMax;

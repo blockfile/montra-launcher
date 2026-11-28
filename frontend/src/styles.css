@@ -166,7 +166,7 @@
   /* ── THE TITLE BAND'S OWN GROUND ───────────────────────────────────────────
      The band is the direction's central compositional move, and it cannot be
      painted in --panel-hi: that token is also the table row-hover fill, the
-     .ghost fill and the .icon-btn fill, all of which are bordered and want to
+     .ghost fill and the .icon-action fill, all of which are bordered and want to
      stay quiet, so raising it globally would repaint half the console. The band
      gets its own step instead.
 
@@ -340,9 +340,9 @@
 
        --t-micro  th, tags, chips, eyebrows, statusbar — with --ls-caps and
                   text-transform: uppercase. Also the new floor: nothing in this
-                  console is smaller than 11px, which retires the 9.5px
-                  .share .reverts label.
-       --t-small  hints, station detail, .stage-wait — with --ls-wide
+                  console is smaller than 11px, which retired the old 9.5px
+                  warning label.
+       --t-small  hints, step detail, .stage-wait — with --ls-wide
        --t-base   body, buttons, inputs, td, labels — the default
        --t-mid    .modal-title, .stat b, .cost b
        --t-fig    THE figure a pane's amber button will act on. At most once per
@@ -448,9 +448,7 @@
 
      These are the source, not a description of one. Every animation in the app
      is now on them: --dur-fast is the node's done-flash (Step.jsx) and the
-     button ladder's hover; --dur is the caret's travel between stations
-     (Sequence.jsx, tween — the old spring at 420/38 overshot, which is an app
-     gesture rather than an instrument's) and the icon controls' hover;
+     button ladder's hover; --dur is the icon controls' hover;
      --dur-slow is the rail filling in (Step.jsx) and the node's state change.
      They were declared, documented and referenced nowhere while the three real
      animations ran retired values, including an 18% bouncy scale on a flat,
@@ -464,9 +462,9 @@
   /* THE CARET'S OWN CELL. One block, one character wide, one line tall. It
      lived on .app-shell and so could only be drawn by the frame; it is a :root
      token now because the caret has to be the SAME MARK in both places it
-     appears — pinned in front of the active console in the sidebar, and parked
-     on the station you are standing at in the plan strip. Drawn two different
-     ways it stops being a caret and becomes two pieces of decoration. */
+     appears — pinned in front of the active console in the sidebar, and in front
+     of the active step. Drawn two different ways it stops being a caret and
+     becomes two pieces of decoration. */
   --caret-w: 0.6em;
   --caret-h: 1.2em;
   --caret-x: 7px;
@@ -578,7 +576,7 @@
   box-sizing: border-box;
 }
 
-/* Every station links to its step. Jumping there should read as travel down the
+/* Every sidebar step jumps to its pane. Jumping there should read as travel down the
    procedure, not as a cut — but never against the operator's wishes. */
 html {
   scroll-behavior: smooth;
@@ -607,28 +605,11 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
-/* ── instrument strip ─────────────────────────────────────────────────────
-   Pre-shell chrome. Nothing renders these any more — the sidebar/topbar frame
-   in shell.css replaced them — but the names are kept and tokenised rather
-   than deleted, because a class dropped from this file fails silently: no JS
-   reads any of them, so nothing errors if a panel somewhere still asks. */
-
-.strip {
-  position: sticky;
-  top: 0;
-  z-index: 20;
-  display: flex;
-  align-items: center;
-  gap: var(--s4);
-  padding: 0 var(--pad);
-  height: 52px;
-  background: var(--panel-2);
-  border-bottom: 1px solid var(--rule-strong);
-}
-.strip.is-live {
-  border-bottom-color: var(--vermilion);
-  box-shadow: 0 1px 0 var(--vermilion-dim);
-}
+/* ── pre-shell chrome ─────────────────────────────────────────────────────
+   Nothing renders .mark or .mode any more — the sidebar/topbar frame in
+   shell.css replaced them — but the names are kept and tokenised rather than
+   deleted, because a class dropped from this file fails silently: no JS reads
+   any of them, so nothing errors if a panel somewhere still asks. */
 
 .mark {
   font: var(--t-mid) var(--ui);
@@ -639,23 +620,6 @@ select {
 .mark b {
   color: var(--amber);
   font-weight: 700;
-}
-
-.readout {
-  display: flex;
-  gap: var(--s4);
-  font: var(--t-small) var(--ui);
-  color: var(--dimmer);
-  letter-spacing: var(--ls-wide);
-  overflow: hidden;
-}
-.readout span {
-  white-space: nowrap;
-}
-.readout b {
-  font-family: var(--data);
-  color: var(--dim);
-  font-weight: 400;
 }
 
 .mode {
@@ -679,17 +643,13 @@ select {
   border-color: var(--vermilion-fill);
 }
 
-.strip input {
-  width: 190px;
-}
-
 /* ── layout ──────────────────────────────────────────────────────────────── */
 
 main {
   /* A reading measure, not the width of the wallet table: nine columns with a
      full 42-character address in one of them want ~1170px however wide the
      window is, and what makes the table fit is the shortened address column
-     plus .table-scroll / .table-card catching anything that outgrows the
+     plus .table-scroll catching anything that outgrows the
      measure. shell.css's `.content > main` is more specific and sets the real
      cap; this stays as the fallback for a main rendered outside the shell. */
   max-width: var(--measure);
@@ -740,7 +700,7 @@ main > .notice {
 }
 
 /* Pre-shell launcher switch. Superseded by the sidebar; kept for the same
-   reason as .strip above. */
+   reason as .mark and .mode above. */
 .tabs {
   display: flex;
   align-items: center;
@@ -894,7 +854,7 @@ section > h2 > button.link {
 
 /* A neutral eyebrow that names a cluster of controls sharing a .row — the same
    silkscreen the console uses for every label (h2, .stat span, th), without
-   .distribute-title's amber, since amber here means a spend and these groups
+   amber, since amber here means a spend and these groups
    (create, utility) do not. Fixed width so the clusters stacked below one
    another start their controls at the same left edge.
 
@@ -975,8 +935,8 @@ label:where(:has(> input[type='checkbox'], > input[type='radio'])) {
 
 /* A FIELD BOUNDARY IS NOT A ROW RULE. --rule measured 1.96:1 dark / 1.86:1 on
    --panel, and the fill gives no help at all: --panel-2 against --panel is
-   1.04:1 dark / 1.08:1 light, and inside a .table-card — whose own ground IS
-   --panel-2 — it is exactly 1.00:1. So the per-wallet Fund and Buy amount
+   1.04:1 dark / 1.08:1 light, and on a --panel-2 ground
+   it is exactly 1.00:1. So the per-wallet Fund and Buy amount
    fields in the nine-column table were identified by a sub-2:1 hairline and
    nothing else, and only became visible boxes once the pointer was already on
    them, which is no use for finding them or for reading off which cells are
@@ -1116,7 +1076,7 @@ input[placeholder^='0x'],
    AND THE FILL RUNG IS RESERVED TO THE TWO TIERS THAT MOVE MONEY. There are
    only three primitives and both money tiers have claimed the filled one, so
    nothing that spends nothing may be a filled block — not .btn-primary (an
-   indigo frame, shell.css), not .protocol button.on, not a modal's top rule.
+   indigo frame, shell.css), not a modal's top rule.
    The moment a no-money control is drawn as a filled block with a knocked-out
    label it becomes the armed block's twin in greyscale, which is the one
    confusion this ladder exists to make impossible.
@@ -1344,175 +1304,6 @@ button.spend[disabled]:disabled {
   padding: calc((var(--control-h) - var(--lh)) / 2 - 1px) var(--s3);
 }
 
-/* The auto-fill tool above the wallet table. A bordered box with an accent
-   stripe so it is found without being hunted for — the stripe is the only amber
-   in it, and the button inside is a ghost, because this writes fields, it does
-   not spend. */
-.distribute {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2);
-  margin: 0 0 var(--s3);
-  padding: var(--s2) var(--s3);
-  border: 1px solid var(--rule);
-  border-left: 3px solid var(--amber);
-  border-radius: var(--radius);
-  background: var(--panel-2);
-}
-.distribute-title {
-  font: var(--t-micro) var(--ui);
-  letter-spacing: var(--ls-caps);
-  text-transform: uppercase;
-  color: var(--amber);
-}
-.distribute input {
-  font: inherit;
-}
-/* The funding requirement, given the full width of the box so it reads as the
-   headline number the operator tops the dev wallet up to. */
-.distribute-fund {
-  flex-basis: 100%;
-  margin-top: var(--s1);
-  font-size: var(--fs-base);
-}
-.distribute-fund b {
-  color: var(--amber);
-}
-
-/* ── THE CONVERTER, AND THE FILL-FROM-BALANCE PREVIEW ────────────────────────
-   Two sub-rows INSIDE the auto-fill box, because both write the same fields it
-   writes — one turns an HYPE figure into a pair-token total, the other reads the
-   balances already in the wallets. Neither moves money, so neither takes a money
-   colour and neither becomes a second amber object: the step's one amber is the
-   stripe on .distribute around them, unchanged.
-
-   Separated from the box above by a --rule hairline (the subordinate separator,
-   for a division INSIDE a pane) rather than by a border of their own, so they
-   read as more of the auto-fill rather than as new tools. Every value is at
-   --ink; every label and caveat at --dim/--dimmer through .hint. No new tokens:
-   --rule, --s1..--s3, --ink and the type scale. */
-.convert {
-  flex-basis: 100%;
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2);
-  margin-top: var(--s2);
-  padding-top: var(--s2);
-  border-top: 1px solid var(--rule);
-  font-size: var(--fs-base);
-}
-/* Deliberately NOT .distribute-title, which is amber. The eyebrow names a
-   read-only tool, and the law gives grey to everything that is not a state. */
-.convert-eyebrow {
-  flex-basis: 100%;
-  font: var(--t-micro) var(--ui);
-  letter-spacing: var(--ls-caps);
-  text-transform: uppercase;
-  color: var(--dim);
-}
-.convert-line {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s2);
-}
-/* Weight and tabular figures, NOT a hue. A converted number is a quote, and a
-   quote is not a state — colouring it would say something the palette reserves
-   for what is true, what is live, or what is being spent. */
-.convert b {
-  color: var(--ink);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-.convert-field {
-  display: flex;
-  flex-direction: row;
-  align-items: center;
-  gap: var(--s2);
-}
-.convert input {
-  font: inherit;
-}
-/* The standing caveat under both halves: a rate moves, and nothing here is
-   written. Full width so it is read as being about the whole row. */
-.convert-note {
-  flex-basis: 100%;
-}
-
-/* The priced plan, shown BEFORE anything is written. It is a preview, so it sits
-   flat on the box rather than in a frame of its own. */
-.from-balance-plan {
-  flex-basis: 100%;
-  display: flex;
-  flex-direction: column;
-  gap: var(--s1);
-  margin-top: var(--s1);
-}
-.from-balance-head b {
-  color: var(--ink);
-  font-weight: 700;
-  font-variant-numeric: tabular-nums;
-}
-/* The wallets being left alone, named. Small, but never hidden: a wallet
-   silently skipped is the failure this control exists to end. */
-.from-balance-skips {
-  margin: var(--s1) 0 0;
-  padding-left: var(--s4);
-  color: var(--dim);
-  font-size: var(--fs-small);
-}
-.from-balance-skips li {
-  margin-bottom: var(--s1);
-}
-.from-balance-skips code {
-  font: var(--t-base) var(--data);
-  color: var(--ink);
-}
-
-/* PAIR FUNDING — the pre-launch step that makes every bundle wallet hold the
-   launch's quote asset. Drawn as a sibling of .distribute and deliberately NOT a
-   second amber box: this step already spends its one amber on the auto-fill
-   stripe, and the money signal for an action belongs on the action. So the rail
-   here is a plain strong hairline, the eyebrow is --ink rather than --amber, and
-   the button inside is a .ghost because a dialog stands behind it. Absent
-   entirely on a native launch. */
-.pair-fund {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2);
-  margin: 0 0 var(--s3);
-  padding: var(--s2) var(--s3);
-  border: 1px solid var(--rule);
-  border-left: 3px solid var(--rule-strong);
-  border-radius: var(--radius);
-  background: var(--panel-2);
-}
-.pair-fund-title {
-  font: var(--t-micro) var(--ui);
-  letter-spacing: var(--ls-caps);
-  text-transform: uppercase;
-  color: var(--ink);
-}
-/* The price, given the full width so the HYPE figure reads as the headline number
-   it is — an operator approves a spend by its size. */
-.pair-fund-cost {
-  flex-basis: 100%;
-  margin-top: var(--s1);
-  font-size: var(--fs-base);
-}
-/* Weight, NOT a second amber. The step already spends its one amber object on
-   the auto-fill stripe above, and the money law allows exactly one per panel. */
-.pair-fund-cost b {
-  color: var(--ink);
-  font-weight: 700;
-}
-.pair-fund .notice {
-  flex-basis: 100%;
-  margin: var(--s1) 0 0;
-}
-
 /* ── notice rail ─────────────────────────────────────────────────────────────
    Instrument tickets that slide in when an action is refused or completed, so a
    block is never a silent failure into a panel elsewhere. Fixed to the corner,
@@ -1648,14 +1439,12 @@ button.spend[disabled]:disabled {
    colour in this console that means nothing — and a visited-purple address is
    worse, because it reads as a state the address does not have. Indigo on
    hover, not amber: a link moves no money, and amber is the spend. */
-.hint a,
-.disperser-list a {
+.hint a {
   color: var(--dim);
   text-decoration: none;
   overflow-wrap: anywhere;
 }
-.hint a:hover,
-.disperser-list a:hover {
+.hint a:hover {
   color: var(--indigo-bright);
   text-decoration: underline;
 }
@@ -1792,11 +1581,11 @@ section > h2 .chip svg {
    put a second amber object inside every pane that also holds the step's amber
    spend button. It carried a 3px --ink inset bar down its leading edge as well,
    and that has gone: a 3px coloured left edge is this stylesheet's single most
-   reused decorative device (.notice, .plan-notice, .distribute, .seed-group-head,
+   reused decorative device (.notice, .seed-group-head,
    .toast, .arm.is-live, .table-scroll[data-elsewhere]), so drawn that way the
    caret was indistinguishable from ordinary category decoration and the mark
    appeared in three different shapes across the app. The caret is now exactly
-   one shape and lives in exactly two places — the sidebar and the plan station.
+   one shape and lives in exactly two places — the sidebar and the active step.
    The node says "now" the way a cell does: raised fill, boundary-weight edge,
    full-ink numeral, against a later step's recessed fill and dimmed one. */
 .node.is-now {
@@ -1816,120 +1605,6 @@ section > h2 .chip svg {
   height: 5px;
   border-radius: var(--radius-dot);
   background: var(--dimmer);
-}
-
-/* ── the plan, before any of it ──────────────────────────────────────────── */
-
-.plan ol {
-  display: grid;
-  /* min() so the track floor gives way on a screen narrower than one station:
-     six 168px columns is a 1000px minimum, which a phone does not have and
-     which would otherwise push the whole page sideways. */
-  grid-template-columns: repeat(auto-fit, minmax(min(168px, 100%), 1fr));
-  /* The 1px gap over a ruled ground IS the hairline between stations, so it
-     survives any reflow the auto-fit produces. */
-  gap: 1px;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-  background: var(--rule);
-  border: 1px solid var(--rule-strong);
-  border-radius: var(--radius);
-  overflow: hidden;
-}
-
-.station {
-  position: relative;
-  display: flex;
-  align-items: flex-start;
-  gap: var(--s2);
-  height: 100%;
-  /* The left inset is the caret's gutter, exactly as it is on a sidebar row:
-     the block lives in it, so nothing shifts when the marker moves and the
-     caret only ever lights a cell that was already reserved. */
-  padding: var(--s3) var(--s3) var(--s3) var(--s5);
-  background: var(--panel);
-  text-decoration: none;
-  color: inherit;
-}
-/* The region cue, separate from the caret. Indigo because this is navigation
-   and navigation moves no money — the same --tint-indigo the active sidebar row
-   carries, so "the console you are in" and "the step you are on" are told the
-   same way. Placed before :hover so pointing at the current station still gives
-   feedback. */
-.station.is-now {
-  background: var(--tint-indigo);
-}
-.station:hover {
-  background: var(--panel-hi);
-}
-.station:focus-visible {
-  outline: 2px solid var(--focus);
-  outline-offset: -2px;
-}
-.station-text {
-  min-width: 0;
-}
-.station-text strong {
-  display: block;
-  font: 500 var(--fs-base) / var(--lh) var(--ui);
-  color: var(--dim);
-}
-.station.is-done .station-text strong,
-.station.is-now .station-text strong {
-  color: var(--ink);
-}
-/* Not the --dimmer that hints elsewhere use: this line is the state of the step,
-   which is the whole point of the strip, and it has to be readable at a glance
-   rather than found. The node and the title carry done-versus-later. */
-.station-text span {
-  display: block;
-  margin-top: var(--s1);
-  font: var(--t-small) var(--ui);
-  letter-spacing: var(--ls-wide);
-  color: var(--dim);
-  overflow-wrap: anywhere;
-}
-
-/* "YOU ARE HERE", drawn once and moved between stations rather than drawn six
-   times and hidden five — a marker that jumps reads as a different marker.
-
-   IT IS THE CARET, and it is drawn as one. A 1px outline with a 3px --ink left
-   edge is a selected-cell box, not a cursor, and it wore the same left-edge
-   device eight other rules in this file use for ordinary category decoration —
-   so the app's headline signature read as a caret in exactly one of the places
-   it appeared. This is the same block the sidebar draws, from the same three
-   :root tokens: one solid foreground cell, 0.6em by 1.2em, parked in the
-   station's own left gutter. Never a money hue — position is not a money state,
-   which is exactly what lets the mark be reused wherever "here" has to be said.
-
-   It does not blink, and the sidebar's does. That is deliberate: the sidebar
-   caret is pinned and blinking is what makes a still mark read as a cursor,
-   while this one TRAVELS on layoutId="montra-here" — and a block that both moves
-   and blinks is two motions spent on one mark. */
-.station-here {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-}
-.station-here::before {
-  content: '';
-  position: absolute;
-  left: var(--caret-x);
-  /* Aligned to the station's first line — the node and the title — rather than
-     to the middle of a card whose detail line makes it two. */
-  top: calc(var(--s3) + (var(--s6) - var(--caret-h)) / 2);
-  width: var(--caret-w);
-  height: var(--caret-h);
-  background: var(--ink);
-}
-
-.plan-notice {
-  margin: var(--s2) 0 0;
-  padding-left: var(--s3);
-  border-left: 3px solid var(--amber);
-  font: var(--t-base) var(--ui);
-  color: var(--amber);
 }
 
 /* ── a step, and the spine running through it ─────────────────────────────
@@ -1994,7 +1669,7 @@ section > h2 .chip svg {
   font-size: var(--fs-base);
 }
 
-/* The hairline down to the next station: it leaves this pane at its bottom edge
+/* The hairline down to the next step: it leaves this pane at its bottom edge
    and lands on the next pane's top edge, so the six panes read as one
    continuous procedure rather than as six windows that happen to be stacked.
 
@@ -2278,56 +1953,6 @@ table {
   margin-top: var(--s3);
 }
 
-/* ── THE TABLE CARD, WHICH HAD NO RULE AT ALL ─────────────────────────────
-   `.table-card` is written into fourteen wrappers across v3, v4, v6 and v7 and
-   was styled in exactly none of them, so thirteen of the densest tables in the
-   console had no card surface, no height cap and no scroller: a 100-row bundle
-   table ran the full length of the page and painted past its pane's right edge,
-   while the same data in v4/v5 sat in a capped, scrolling box.
-
-   One declaration block hands all fourteen the surface, the cap, the contained
-   scroller and the sticky header — without editing a single component and
-   without merging one tab-isolated module into another.
-
-   It is the SCROLLER as well as the card because these wrappers hold the table
-   directly. The table itself is never blockified: `display: block` on a <table>
-   strips its rows and columns out of the accessibility tree, which for nine
-   columns of financial inputs is not a trade worth making.
-
-   Being the scroller is also what rounds the sticky header: a scroll container
-   clips its content to its own rounded padding box, so the flush header cells
-   follow --radius with no extra clip — and adding one (overflow: hidden on an
-   ancestor) would steal the sticky containing block from them. */
-.table-card {
-  border: 1px solid var(--rule-strong);
-  background: var(--panel-2);
-  border-radius: var(--radius);
-  max-height: 60vh;
-  overflow: auto;
-  overscroll-behavior: contain;
-  margin-top: var(--s3);
-}
-.table-card > table {
-  margin-top: 0;
-}
-/* Two of the fourteen wrappers hold prose and a control rather than a table
-   (v3/v6 SweepPanel's direct-sweep block), and a table brings its own cell
-   padding while a paragraph does not. Padding the CARD when it has no table
-   keeps one inset for the whole block instead of one per child. If :has() is
-   unsupported the rule is dropped whole and those two cards simply sit flush —
-   a fallback, not a break. */
-.table-card:not(:has(> table)) {
-  padding: var(--s3);
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--s2);
-}
-.table-card:not(:has(> table)) > p {
-  flex-basis: 100%;
-  margin: 0;
-}
-
 /* The header bar over each seed group (seasoned pool / new campaign / withdrawn).
    Highlighted with a group accent so the three are told apart at a glance: a
    left rule in the accent colour over a faint tint of it. The colour comes in
@@ -2350,12 +1975,11 @@ table {
 }
 /* The header owns the gap to its own table, so the wrapper's default top margin
    would double it. */
-.seed-group-head + .table-scroll,
-.seed-group-head + .table-card {
+.seed-group-head + .table-scroll {
   margin-top: var(--s2);
 }
 
-/* Every table in the console is wrapped in one of these or in a .table-card,
+/* Every table in the console is wrapped in one of these,
    and it is not decoration — it is the only thing standing between a wide table
    and the pane it is drawn inside. A table box can never be squeezed below its
    min-content width, so the `width: 100%` above is a FLOOR, not a cap: the
@@ -2409,27 +2033,23 @@ table {
    Firefox takes the two-value shorthand, WebKit needs its pseudo-elements, so
    both are declared and each browser ignores the other's. */
 .table-scroll,
-.table-card,
 .scroll-y,
 pre {
   scrollbar-width: thin;
   scrollbar-color: var(--rule-strong) transparent;
 }
 .table-scroll::-webkit-scrollbar,
-.table-card::-webkit-scrollbar,
 .scroll-y::-webkit-scrollbar,
 pre::-webkit-scrollbar {
   width: 10px;
   height: 10px;
 }
 .table-scroll::-webkit-scrollbar-track,
-.table-card::-webkit-scrollbar-track,
 .scroll-y::-webkit-scrollbar-track,
 pre::-webkit-scrollbar-track {
   background: transparent;
 }
 .table-scroll::-webkit-scrollbar-thumb,
-.table-card::-webkit-scrollbar-thumb,
 .scroll-y::-webkit-scrollbar-thumb,
 pre::-webkit-scrollbar-thumb {
   background: var(--rule-strong);
@@ -2440,14 +2060,12 @@ pre::-webkit-scrollbar-thumb {
   background-clip: padding-box;
 }
 .table-scroll:hover::-webkit-scrollbar-thumb,
-.table-card:hover::-webkit-scrollbar-thumb,
 .scroll-y:hover::-webkit-scrollbar-thumb,
 pre:hover::-webkit-scrollbar-thumb {
   background: var(--dimmer);
   background-clip: padding-box;
 }
 .table-scroll::-webkit-scrollbar-corner,
-.table-card::-webkit-scrollbar-corner,
 .scroll-y::-webkit-scrollbar-corner {
   background: transparent;
 }
@@ -2467,13 +2085,12 @@ th {
   white-space: nowrap;
 }
 /* STICKY HEADERS, FROM THE CAP THAT MAKES THEM MEAN SOMETHING. Only where the
-   scroller has a height — inside .table-card and .scroll-y — because a sticky
+   scroller has a height — inside .scroll-y — because a sticky
    header in an uncapped .table-scroll is inert.
 
    The underline is drawn as an inset box-shadow, not the th's own border:
    `border-collapse: collapse` hands every border to the TABLE, so a border on a
    sticky cell is left behind at the top of the table the moment it scrolls. */
-.table-card thead th,
 .scroll-y thead th {
   position: sticky;
   top: 0;
@@ -2521,7 +2138,7 @@ td.num {
    buy mode and buy amount and where those are read across to a supply-share
    figure — landing on the row you did not think you were on is a wrong-wallet
    funding error, not a cosmetic one. A fill cannot do that work here: --panel-hi
-   is 1.09:1 on --panel and 1.14:1 inside a .table-card, and every darker or
+   is 1.09:1 on --panel and 1.14:1 on --panel-2, and every darker or
    lighter step available drops the row's own --dimmer figures under AA, so the
    fill stays where it is and the cue is a MARK — 2px of --indigo down the
    leading edge of every cell in the row, which reads at any horizontal scroll
@@ -2679,53 +2296,6 @@ a.addr-text.is-plain:focus-visible {
    on a --vermilion-dim hairline with the vermilion label and get LOUDER on
    hover — full vermilion edge over the vermilion tint — and never become a
    filled block at all. */
-.icon-btn {
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  width: 28px;
-  height: 28px;
-  padding: 0;
-  color: var(--dim);
-  background: var(--panel-hi);
-  border: 1px solid var(--rule-strong);
-  border-radius: var(--radius-sm);
-  cursor: pointer;
-  transition:
-    color var(--dur) var(--ease),
-    border-color var(--dur) var(--ease),
-    background-color var(--dur) var(--ease);
-}
-/* .icon-btn and .icon-action are two members of one rung, exported from one
-   component file, and they drew their glyphs at 15px and 14px — a difference
-   with nothing in the layout to justify it, visible wherever a row's delete
-   sits near a toolbar action. CSS outranks the width/height attributes
-   IconButton writes, so the rung lands on one size without a prop change. */
-.icon-btn svg {
-  width: 14px;
-  height: 14px;
-}
-.icon-btn:hover:not(:disabled),
-.icon-btn:focus-visible {
-  color: var(--ink);
-  border-color: var(--indigo);
-  background: var(--panel-hi);
-}
-.icon-btn.is-danger {
-  color: var(--vermilion);
-  background: var(--panel-hi);
-  border-color: var(--vermilion-dim);
-}
-.icon-btn.is-danger:hover:not(:disabled),
-.icon-btn.is-danger:focus-visible {
-  color: var(--vermilion);
-  background: var(--tint-vermilion);
-  border-color: var(--vermilion);
-}
-.icon-btn:disabled {
-  cursor: not-allowed;
-}
-
 .icon-action {
   display: inline-flex;
   align-items: center;
@@ -2749,7 +2319,7 @@ a.addr-text.is-plain:focus-visible {
   color: var(--indigo-bright);
   border-color: var(--indigo);
 }
-/* Same rung, same drawing — see .icon-btn.is-danger above. This one carries a
+/* Same rung, same drawing as .ghost.danger. This one carries a
    word as well as a glyph, so the label's own floor is checked too: --vermilion
    rests at 4.75:1 on --panel-hi in light and 6.01:1 at worst in dark, and on
    the hover tint it holds 5.10:1 dark / 4.09:1 light, which is the same pair
@@ -2822,17 +2392,6 @@ a.addr-text.is-plain:focus-visible {
   letter-spacing: var(--ls-wide);
   white-space: nowrap;
 }
-/* How much more of the pair token this row needs, under the balance that is
-   short of it. No colour of its own — it inherits the vermilion above — so this
-   adds the size of the problem to a row that is already flagged, rather than
-   flagging a second thing. Same geometry and reasoning as .share .reverts. */
-.bal .gap {
-  display: block;
-  margin-top: var(--s1);
-  font: var(--t-micro) var(--ui);
-  letter-spacing: var(--ls-caps);
-  text-transform: uppercase;
-}
 
 /* What a typed amount buys, drawn beside the amount. Grey: it is a figure, not
    a state, and the palette has no colour for "here is a number". Vermilion is
@@ -2846,20 +2405,6 @@ a.addr-text.is-plain:focus-visible {
 .share.over {
   color: var(--vermilion);
   font-weight: 700;
-}
-/* What being over the cap actually costs, under the figure that is over it. The
-   colour said "wrong" and could not say which wrong: the buy is not trimmed to
-   the cap, it does not happen, and it pays for the attempt. No colour of its
-   own — it inherits the vermilion from the figure above it — so this adds a
-   fact to a row that was already flagged rather than flagging a second thing.
-   At --t-micro rather than the old 9.5px, which was the smallest type in the
-   console and carried the loudest warning in it. */
-.share .reverts {
-  display: block;
-  margin-top: var(--s1);
-  font: var(--t-micro) var(--ui);
-  letter-spacing: var(--ls-caps);
-  text-transform: uppercase;
 }
 
 /* Selection column. Bundle rows only — the dev wallet is drawn without a
@@ -2934,12 +2479,6 @@ a.addr-text.is-plain:focus-visible {
 .mc-headline .hint {
   text-transform: none;
   letter-spacing: var(--ls-wide);
-}
-.mc-price {
-  margin: 0 0 var(--s2);
-}
-.mc-price input {
-  font: inherit;
 }
 /* Per-row predicted cap, under the supply share in the same cell. Quiet — the
    share is the primary figure, this is the cap it implies. */
@@ -3097,12 +2636,6 @@ a.addr-text.is-plain:focus-visible {
  * "12 wallets buying", a count, and the rule this file states for `.stat b`
  * holds just as hard in the arm bar: a count can never out-size the consequence
  * it is a count of. */
-.cost .share-total {
-  font-family: var(--data);
-  display: block;
-  color: var(--dim);
-  font-variant-numeric: tabular-nums;
-}
 .cost .tally {
   font: var(--t-hero) var(--data);
   color: var(--ink);
@@ -3340,16 +2873,6 @@ pre {
   .grid .half {
     grid-column: span 2;
   }
-  /* The strip is one line of chrome the shell replaced; kept legible in case
-     anything still renders it. */
-  .readout {
-    display: none;
-  }
-  .strip {
-    flex-wrap: wrap;
-    height: auto;
-    padding: var(--s2) var(--pad);
-  }
 
   /* Four figures on one line stop being figures at this width. */
   .stats {
@@ -3361,7 +2884,7 @@ pre {
      the only overflow handling in the whole stylesheet — quarantined behind a
      breakpoint a desktop operator is never at, which is exactly how the wallet
      table came to be drawn outside its pane at every width above it. The
-     .table-scroll wrapper and .table-card do this job now, at every width and
+     The .table-scroll wrapper does this job now, at every width and
      without blockifying the table out of the accessibility tree, so a phone
      needs no rule of its own here. Do not reintroduce one: it would nest a
      scroller inside a scroller. */
@@ -3440,54 +2963,6 @@ pre {
   letter-spacing: var(--ls-wide);
   font-weight: 400;
 }
-.disperser-list td {
-  font-family: var(--data);
-}
-.disperser-list td:last-child {
-  text-align: right;
-  width: 1%;
-  white-space: nowrap;
-}
-
-/* ── protocol switch ──────────────────────────────────────────────────────
-   v1 and v2 are different factories with different rules, not versions of one
-   form. The switch sits above the fields so it reads as "which protocol", not
-   "which option within a launch". Selected is INDIGO, not amber: choosing a
-   protocol moves no money, and the pane it sits in already spends its one amber
-   on the launch button. */
-.protocol {
-  display: flex;
-  align-items: center;
-  gap: var(--s2);
-  margin-bottom: var(--s3);
-}
-.protocol button {
-  font: var(--t-micro) var(--ui);
-  letter-spacing: var(--ls-caps);
-  text-transform: uppercase;
-  padding: 6px var(--s3);
-  background: transparent;
-  color: var(--dim);
-  border: 1px solid var(--rule);
-}
-.protocol button:hover:not(:disabled) {
-  background: var(--panel-hi);
-  color: var(--ink);
-}
-/* Selected is an indigo FRAME, not an indigo block. The filled-block rung
-   belongs to the two tiers that move money, and a dark filled block with a
-   white label is specifically the armed-and-live signature — which in greyscale
-   this switch was wearing at 1.23:1 from it. See button.btn-primary in
-   shell.css: the neutral tier is off the fill rung entirely. The frame's second
-   pixel is an inset ring so the switch keeps its box and the two protocol
-   buttons stay exactly the same size whichever one is selected. */
-.protocol button.on,
-.protocol button.on:hover:not(:disabled) {
-  background: transparent;
-  border-color: var(--indigo);
-  box-shadow: inset 0 0 0 1px var(--indigo);
-  color: var(--indigo-bright);
-}
 
 /* ── sell everything ──────────────────────────────────────────────────────
    The exit is irreversible and has no price floor, so the panel carries the
@@ -3557,8 +3032,7 @@ pre {
    thing that MOVES inside it: painted on the table, the marker slid off the
    left of the box as soon as a long row was read sideways — and a screenshot
    taken mid-scroll is precisely the case it exists for. */
-.table-scroll[data-elsewhere],
-.table-card[data-elsewhere] {
+.table-scroll[data-elsewhere] {
   border-left: 3px solid var(--amber-dim);
   padding-left: var(--s2);
 }

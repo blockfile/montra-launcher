@@ -62,7 +62,7 @@
 
      --caret-w / --caret-h / --caret-x are NOT here any more: they moved up to
      :root in styles.css, because the caret has to be one mark drawn one way in
-     both the places it appears, and the plan strip's station cannot see a
+     both the places it appears, and a step outside the shell frame cannot see a
      property scoped to the shell. */
   --nav-gutter: 20px;
 
