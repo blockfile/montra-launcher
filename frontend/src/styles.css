@@ -3,10 +3,10 @@
  *
  * An arming panel, not a dashboard: one operator, alone, about to do something
  * irreversible inside a ~32 second window. So this reads as the machine's own
- * readout rather than an app about a machine. The character cell is the unit —
- * horizontal metrics in `ch`, vertical on a 20px line with a 4px sub-grid,
- * radius 0, no gradient, no shadow, one hairline system with two weights. Every
- * pixel of chrome is time stolen from data.
+ * readout rather than an app about a machine. One 4px spacing scale under a
+ * 22px base line, small radii (8px on controls, 10px on panes), no gradient,
+ * no shadow, one hairline system with two weights. Every pixel of chrome is
+ * time stolen from data.
  *
  * ── THE MONEY LAW, AND IT NOW HAS TWO HALVES ─────────────────────────────────
  *
@@ -74,18 +74,20 @@
  * sizes, twelve letter-spacings, eleven radii and one spacing token are now:
  *
  *   SIX type steps  --t-micro / --t-small / --t-base / --t-mid / --t-fig /
- *                   --t-hero, all on the 20px line. Used as
- *                   `font: var(--t-base) var(--ui)` — the shorthand carries
+ *                   --t-hero, 11px to 30px, each with its own line height. Used
+ *                   as `font: var(--t-base) var(--ui)` — the shorthand carries
  *                   weight/size/line-height and the caller adds the family, so
  *                   the family stays a semantic choice rather than a side
- *                   effect. Weights collapse to 400 / 500 / 700.
- *   THREE trackings --ls-caps (.12em, micro caps) / --ls-wide (.04em, small) /
- *                   --ls-body (.01em, everything else). Figures take NO negative
- *                   tracking: figures are monospaced and the cell grid is a
- *                   computed fact, so tightening a figure would break the one
- *                   claim this design can actually prove.
- *   ONE 4px scale   --s1 … --s10, with --lh 20px as the baseline, --pad the pane
- *                   body inset, --band the pane title bar, --row the table row.
+ *                   effect. The steps carry 400 / 500 / 600; 700 is the bold a
+ *                   rule asks for by name, never a step's own weight.
+ *   FOUR trackings  --ls-caps (.08em, micro caps) / --ls-wide (.02em, small) /
+ *                   --ls-body (0, everything else) / --ls-tight (-.01em, --ui at
+ *                   --t-mid and above). Figures take NO negative tracking:
+ *                   figures are monospaced and the cell grid is a computed
+ *                   fact, so tightening a figure would break the one claim this
+ *                   design can actually prove.
+ *   ONE 4px scale   --s1 … --s10, with --lh 22px as the base line, --pad the
+ *                   pane body inset, --band the pane title bar, --row a nav row.
  *   FOUR RADII      --radius (10) for panes, cards and notices; --radius-sm (8)
  *                   for inputs, buttons, tags and small boxes; --radius-pill
  *                   for chips, step nodes and rails; --radius-lg (12) for the
@@ -584,10 +586,10 @@ html {
 
 /* The base cell. Flat --void: a terminal ground has no gradient, and the amber
    radial that used to sit here was painted over by the shell's own 100vh frame
-   anyway. Mono at --t-base is the body voice — nearly everything on this page
-   was produced by a machine, so Inter is the exception a rule has to ask for,
-   not the default. The 20px line in --t-base is the grid every other type step
-   lands on. */
+   anyway. Inter (--ui) at --t-base is the body voice, because the page is
+   read as language; JetBrains Mono (--data) is the face a rule asks for, on
+   the figures, addresses and ids a person compares character by character.
+   --t-base's 22px line is --lh; the other type steps carry their own. */
 body {
   margin: 0;
   background: var(--void);
@@ -663,10 +665,10 @@ main {
      table alone scrolling inside its own box. */
   grid-template-columns: minmax(0, 1fr);
   /* Read `.sequence` below before touching this. What this gap actually spaces
-     is the sequence wrapper, the divider and the two record panels, NOT the
-     steps: the steps are one level deeper. Both gaps are --seq-gap, and
-     --rail-bottom is computed from it, so the spine cannot drift out of the
-     gap it has to cross. */
+     is main's own children — the page-level notices and ConsolePage's
+     `.sequence` root — NOT the steps: the steps are one level deeper. Both gaps
+     are --seq-gap, and --rail-bottom is computed from it, so the spine cannot
+     drift out of the gap it has to cross. */
   gap: var(--seq-gap);
 }
 /* The page-level notices (dry run, live, read error) are main's grid items, and
@@ -1539,7 +1541,7 @@ section > h2 .chip svg {
 }
 
 /* ── the sequence ─────────────────────────────────────────────────────────
-   Six steps, one order. Three states and no fourth: jade for what is behind
+   Seven steps, one order. Three states and no fourth: jade for what is behind
    you, THE CARET for where you are standing, grey for what is still ahead.
    Grey is a statement about ORDER and not about permission — nothing it marks
    is disabled — so it is drawn quiet rather than struck out.
