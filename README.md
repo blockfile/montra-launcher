@@ -124,7 +124,8 @@ Recent jobs marks each fund and sweep job as Launch or Transfer.
 ## Security
 
 - **Keystore:** AES-256-GCM under a key derived from `KEYSTORE_PASSPHRASE` with scrypt, one file per user, mode `0600`. It fails closed on a wrong passphrase.
-- **Archive:** a deleted wallet is not destroyed. It moves to an archive (`ARCHIVE_MAX`, default 100), so a mis-click can be undone.
+- **Archive:** a deleted wallet is not destroyed. It moves to an archive (`ARCHIVE_MAX`, default 100), so a mis-click can be undone. The archive is not forever: once it holds more than `ARCHIVE_MAX` wallets the oldest are evicted, and `archive:purge` destroys a key for good.
+- **Key backups are per tab.** **Download backup** on the Launch tab holds the dev wallet and the bundle wallets; on the Transfer tab it holds the source wallet and the destination wallets. A complete set of keys is therefore **two files**, one from each tab. Each file and its dialog say which wallets they hold and which they do not.
 - **API key:** every route that changes anything needs `API_KEY` (header `x-api-key`). With no authentication configured, it fails closed.
 - **Network:** the app binds `127.0.0.1`. Keep it that way, and let nginx (TLS and basic auth, `deploy/nginx.conf`) be the only way in.
 - **Git:** `data/` (keystores, archive, history) and `.env` are gitignored. Back up `data/` and the passphrase separately.

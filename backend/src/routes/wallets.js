@@ -285,7 +285,8 @@ module.exports = function walletRoutes(ctx) {
         walletScope: scope.name, // which wallets: launch (dev + bundle) or transfer (source + dest)
         // Said in the file itself, because a backup outlives the session that
         // produced it and the person opening it months later has no way to tell a
-        // whole-keystore file from a hand-picked one by looking at the keys.
+        // whole-tab file from a hand-picked one by looking at the keys — nor which
+        // tab's wallets it holds (a complete set is one file per tab).
         note:
           what === 'selected'
             ? `Selected export — ${wallets.length} of ${all.length} wallet(s), the rows ticked in the console. The rest are NOT in this file.`

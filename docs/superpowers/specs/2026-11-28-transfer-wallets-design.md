@@ -63,7 +63,10 @@ pure backend module, and mirrored once in a pure frontend module:
   (`MAX_WALLETS`, 25) applies to each **target** role on its own: 25 bundle wallets and 25
   destination wallets.
 - `POST /wallets/backup` takes a `scope`. Its floor is that scope's two roles; `role` and
-  `walletIds` only narrow it, as today. The Launch tab's backup is unchanged.
+  `walletIds` only narrow it, as today. **Amended by the final review:** the Launch tab's
+  backup used to be the whole keystore and is now the launch scope only, so its dialog, its
+  in-file note and its full-export file name (`…-launch-wallets-…`) say so, and name the other
+  tab's wallets as not included. A complete set of keys is one backup from each tab.
 - `DELETE /wallets/:id` and `POST /wallets/export` stay role-agnostic (they act on one wallet
   the operator chose by id).
 
