@@ -6,7 +6,6 @@ import * as api from '../api.js';
 import { HYPE } from '../App.jsx';
 import DevWalletPanel from '../components/DevWalletPanel.jsx';
 import WalletsPanel from '../components/WalletsPanel.jsx';
-import BalancesPanel from '../components/BalancesPanel.jsx';
 import FundPanel from '../components/FundPanel.jsx';
 import LaunchForm from '../components/LaunchForm.jsx';
 import LaunchResult from '../components/LaunchResult.jsx';
@@ -17,7 +16,7 @@ import HistoryPanel from '../components/HistoryPanel.jsx';
 import ActivityPanel from '../components/ActivityPanel.jsx';
 import { loadId, saveId } from '../lib/savedJob.js';
 import { isPositive } from '../lib/amounts.js';
-import { STEPS, stepModel, stepState, visibleSteps } from '../lib/consoleSteps.js';
+import { STEPS, TRANSFER_PANELS, stepModel, stepState, transferState, visibleSteps } from '../lib/consoleSteps.js';
 
 const { isAddress } = units;
 const JOB_KEY = 'montra-launcher.launchJob';
@@ -38,6 +37,9 @@ function report(message) {
 export default function ConsolePage({ view, onFacts, health, menu, quote: quoteAddress, setQuote, dryRun, live }) {
   const [data, setData] = useState({ dev: null, wallets: [] });
   const [loaded, setLoaded] = useState(false);
+  // The Transfer tab's own wallets: dev = the source wallet, wallets = the destinations.
+  const [transferData, setTransferData] = useState({ dev: null, wallets: [] });
+  const [transferLoaded, setTransferLoaded] = useState(false);
   const [token, setToken] = useState('');
   const [history, setHistory] = useState([]);
   const [jobId, setJobIdState] = useState(() => loadId(JOB_KEY));
@@ -59,6 +61,16 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
   useEffect(() => {
     reload().catch(() => setLoaded(true));
   }, [reload]);
+
+  const reloadTransfer = useCallback(async () => {
+    const out = await api.wallets({ quote: quoteArg, scope: 'transfer' });
+    setTransferData({ dev: out.dev || null, wallets: out.wallets || [] });
+    setTransferLoaded(true);
+    return out;
+  }, [quoteArg]);
+  useEffect(() => {
+    reloadTransfer().catch(() => setTransferLoaded(true));
+  }, [reloadTransfer]);
 
   const loadHistory = useCallback(async () => {
     try {
@@ -153,6 +165,13 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
     };
   };
 
+  const tState = (key) => transferState(key, { hasSource: Boolean(transferData.dev), destCount: transferData.wallets.length });
+  const tStep = (key, last = false) => {
+    const p = TRANSFER_PANELS.find((x) => x.key === key);
+    return { n: null, label: 'Transfer', id: p.id, title: p.title, state: tState(key), last };
+  };
+  const transferAll = transferData.dev ? [transferData.dev, ...transferData.wallets] : transferData.wallets;
+
   // `sequence` is what spaces the steps: a grid gap reaches only a container's
   // direct children, and the panel wrappers below are this root's. A hidden
   // wrapper is `display: none` and takes no gap.
@@ -174,10 +193,57 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
         </span>
       </div>
       {/* At the top, where the panels it is about start, not under the records. */}
-      {!loaded && <p className="hint">loading wallets…</p>}
+      {!(view === 'transfer' ? transferLoaded : loaded) && <p className="hint">loading wallets…</p>}
 
       <div hidden={view !== 'transfer'}>
-        <BalancesPanel dev={dev} wallets={wallets} quote={quote} explorer={explorer} reload={reload} nums={NUMS} />
+        <DevWalletPanel
+          scope="transfer"
+          step={tStep('source')}
+          dev={transferData.dev}
+          wallets={transferAll}
+          quote={quote}
+          explorer={explorer}
+          reload={reloadTransfer}
+          report={report}
+        />
+      </div>
+      <div hidden={view !== 'transfer'}>
+        <WalletsPanel
+          scope="transfer"
+          step={tStep('dest')}
+          wallets={transferData.wallets}
+          allWallets={transferAll}
+          quote={quote}
+          maxWallets={maxWallets}
+          reload={reloadTransfer}
+          report={report}
+          nums={{}}
+        />
+      </div>
+      <div hidden={view !== 'transfer'}>
+        <FundPanel
+          scope="transfer"
+          step={tStep('send')}
+          dev={transferData.dev}
+          wallets={transferData.wallets}
+          quote={quote}
+          dryRun={dryRun}
+          reload={reloadTransfer}
+          report={report}
+          nums={{}}
+        />
+      </div>
+      <div hidden={view !== 'transfer'}>
+        <SweepPanel
+          scope="transfer"
+          step={tStep('sweep', true)}
+          wallets={transferData.wallets}
+          quote={quote}
+          dryRun={dryRun}
+          reload={reloadTransfer}
+          report={report}
+          nums={{}}
+        />
       </div>
 
       <div hidden={!show('dev')}>

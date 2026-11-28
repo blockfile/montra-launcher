@@ -134,7 +134,8 @@ export default function RecentJobsPanel({ dryRun, report }) {
                     <td className="job-id">
                       <span className="mono">{job.id}</span>
                       <div className="hint">
-                        {job.type} · {whenOf(job.createdAt)}
+                        {job.type}
+                        {job.type === 'fund' || job.type === 'sweep' ? ` · ${job.data && job.data.scope === 'transfer' ? 'Transfer' : 'Launch'}` : ''} · {whenOf(job.createdAt)}
                       </div>
                     </td>
                     <td className="job-status">

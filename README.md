@@ -99,6 +99,16 @@ Work through these in order.
 - `MAX_WALLETS` caps the wallets per user (default 25).
 - A logo is at most 2 MB (PNG, JPEG, WebP or GIF, at least 64x64). Montra clears an upload that no launch names after about an hour, so the logo is uploaded at preflight.
 
+## Transfer tab
+
+The Transfer tab moves HYPE (or a listed quote) between wallets of its own: a source wallet and destination wallets, kept apart from the Launch tab's dev and bundle wallets. Nothing on one tab touches the other's wallets.
+
+- **Send** pays the destinations one to many, straight from the source. **Sweep back to source** collects what is left from the destinations into the source.
+- Each source wallet has its own Montra daily send budget (600 non-trade sends a day), so a transfer does not spend the launch wallets' budget.
+- Every transfer is a direct, visible on-chain transfer. Nothing is routed or hidden.
+
+Recent jobs marks each fund and sweep job as Launch or Transfer.
+
 ## Security
 
 - **Keystore:** AES-256-GCM under a key derived from `KEYSTORE_PASSPHRASE` with scrypt, one file per user, mode `0600`. It fails closed on a wrong passphrase.
