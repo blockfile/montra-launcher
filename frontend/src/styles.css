@@ -866,10 +866,18 @@ section > h2 > button.link {
    silkscreen the console uses for every label (h2, .stat span, th), without
    .distribute-title's amber, since amber here means a spend and these groups
    (create, utility) do not. Fixed width so the clusters stacked below one
-   another start their controls at the same left edge. */
+   another start their controls at the same left edge.
+
+   THE WIDTH FITS THE LONGEST LABEL ON ONE LINE. At 74px "SPLIT EVENLY" (fund)
+   and "PROCEEDS TO" (sell) broke onto two lines and stood taller than the
+   controls they name. Set in --t-micro Inter caps at --ls-caps, the longest
+   labels in the console measure 87.7px ("WALLET BUYS"), 87.1 ("SPLIT EVENLY")
+   and 87.1 ("PROCEEDS TO"); 96px is the next step on the 4px grid that clears
+   them with room for a fallback face. A new label longer than that should
+   still wrap rather than push its controls out of the column. */
 .ctl-label {
   flex: none;
-  width: 74px;
+  width: 96px;
   font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
