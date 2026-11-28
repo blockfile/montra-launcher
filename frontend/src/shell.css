@@ -242,6 +242,16 @@
   overflow: hidden;
   text-overflow: ellipsis;
 }
+/* THE FOCUS RING GOES INSIDE THE ROW. Nav rows and step rows are full width
+   inside .side-nav, which scrolls (overflow-y: auto, so x clips too), and the
+   console's ring sits 1px OUTSIDE a control: here it fell 0-3px past the
+   sidebar's edges, so a keyboard user saw a ring with no left or right side.
+   Same ring (the global button:focus-visible, 2px --focus), drawn inset by its
+   own width, so no ancestor's overflow can cut it. */
+.side-item:focus-visible,
+.side-step:focus-visible {
+  outline-offset: -2px;
+}
 
 /* THE RAIL — the live-mode channel. Indigo while the server broadcasts
    nothing; the whole set turns vermilion and thickens the instant the console
