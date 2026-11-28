@@ -2399,6 +2399,13 @@ a.addr-text.is-plain:focus-visible {
 .bal.partial {
   color: var(--amber);
 }
+/* The From → To line above the fund table is a sentence in the hint's size. A
+   short total takes the warn ink and nothing else: .bal alone would set it in
+   the table cell's larger type, in the middle of the line. Its figure keeps
+   the data face from its own .mono span. */
+.fund-route .bal {
+  font: inherit;
+}
 
 /* What a typed amount buys, drawn beside the amount. Grey: it is a figure, not
    a state, and the palette has no colour for "here is a number". Vermilion is

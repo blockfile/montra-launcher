@@ -271,12 +271,17 @@ export default function FundPanel({ scope, step, dev, wallets, quote, dryRun, re
           {dev && (
             <p className="hint fund-route">
               From <Address value={dev.address} /> · <span className="mono">{showUnits(dev.hype)}</span> HYPE →{' '}
-              <span className="mono">{route.recipients}</span> of <span className="num">{route.of}</span> wallets ·{' '}
-              <span className={`mono${route.short > 0n ? ' bal partial' : ''}`}>{formatUnits(route.totalWei, 18, 6)} HYPE</span>
+              <span className="mono">{route.recipients}</span> of <span className="mono">{route.of}</span> wallets ·{' '}
+              <span className={route.short > 0n ? 'bal partial' : undefined}>
+                <span className="mono">{formatUnits(route.totalWei, 18, 6)}</span> HYPE
+              </span>
               {erc20 && (
                 <>
                   {' '}
-                  + <span className={`mono${quoteRoute.short > 0n ? ' bal partial' : ''}`}>{formatUnits(quoteRoute.totalWei, decimals, 6)} {symbol}</span>
+                  +{' '}
+                  <span className={quoteRoute.short > 0n ? 'bal partial' : undefined}>
+                    <span className="mono">{formatUnits(quoteRoute.totalWei, decimals, 6)}</span> {symbol}
+                  </span>
                 </>
               )}{' '}
               (plus gas)
@@ -285,13 +290,13 @@ export default function FundPanel({ scope, step, dev, wallets, quote, dryRun, re
               {route.short > 0n && (
                 <>
                   {' '}
-                  — <span className="mono">{formatUnits(route.short, 18, 6)} HYPE</span> more than the source holds
+                  — <span className="mono">{formatUnits(route.short, 18, 6)}</span> HYPE more than the source holds
                 </>
               )}
               {quoteRoute.short > 0n && (
                 <>
                   {' '}
-                  — <span className="mono">{formatUnits(quoteRoute.short, decimals, 6)} {symbol}</span> more than the source holds
+                  — <span className="mono">{formatUnits(quoteRoute.short, decimals, 6)}</span> {symbol} more than the source holds
                 </>
               )}
             </p>
