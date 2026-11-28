@@ -19,13 +19,13 @@ export default function HistoryPanel({ entries, explorer = '' }) {
     <Section title="History">
       <div className="history">
         {entries.map((e, i) => {
-          const symbol = e.params && e.params.symbol;
-          // With no symbol the label is the token address, a machine value, so it takes the data face.
-          const label = symbol || (e.token ? <span className="mono">{e.token}</span> : null);
+          // The symbol, then the token address in the data face. With no symbol the
+          // address alone names the launch, so it is printed once, not as a label too.
+          const symbol = (e.params && e.params.symbol) || '';
           return (
             <div key={`${e.at}-${i}`}>
-              <span className="mono">{String(e.at).replace('T', ' ').slice(0, 19)}</span> · {label}
-              {e.token ? <span className="mono"> {e.token}</span> : null} ·{' '}
+              <span className="mono">{String(e.at).replace('T', ' ').slice(0, 19)}</span> · {symbol}
+              {e.token ? <span className="mono">{symbol ? ' ' : ''}{e.token}</span> : null} ·{' '}
               {/* No per-token page URL is documented, so this goes to Montra's site, not a guessed path. */}
               <a href="https://montramarkets.xyz" target="_blank" rel="noopener noreferrer">
                 montramarkets.xyz
