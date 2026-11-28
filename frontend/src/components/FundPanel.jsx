@@ -12,7 +12,7 @@ import { fundKeys } from '../lib/stepCell.js';
 import { showUnits } from '../lib/amounts.js';
 import { scopeOf } from '../lib/scopes.js';
 import { sendSummary } from '../lib/sendSummary.js';
-import { toBaseUnits } from '../lib/rowAmounts.js';
+import { sentAmounts } from '../lib/rowAmounts.js';
 import { loadId, saveId } from '../lib/savedJob.js';
 
 const { parseUnits, formatUnits } = units;
@@ -119,22 +119,11 @@ export default function FundPanel({ scope, step, dev, wallets, quote, dryRun, re
     const targets = fundRows(wallets, entries, { erc20 });
     try {
       const totals = fundTotals(targets, decimals);
-      // Top up sends the difference only, so the dev wallet needs just that.
-      let needHype = totals.hype;
-      let needQuote = totals.quote;
-      if (mode === 'topup') {
-        needHype = 0n;
-        needQuote = 0n;
-        for (const t of targets) {
-          const w = wallets.find((x) => x.id === t.walletId);
-          const wantH = parseUnits(t.hype || '0', 18);
-          const wantQ = parseUnits(t.quote || '0', decimals);
-          const hasH = big(w && w.hype);
-          const hasQ = big(w && w.quote);
-          if (wantH > hasH) needHype += wantH - hasH;
-          if (wantQ > hasQ) needQuote += wantQ - hasQ;
-        }
-      }
+      // Top up sends the difference only, so the source needs just that. The same
+      // helper feeds the From -> To line, so the two cannot disagree.
+      const sum = (list) => list.reduce((n, v) => n + BigInt(v), 0n);
+      const needHype = sum(sentAmounts({ mode, wallets, entries, decimals: 18, field: 'hype' }));
+      const needQuote = sum(sentAmounts({ mode, wallets, entries, decimals, field: 'quote' }));
       return { targets, totals, needHype, needQuote, error: '' };
     } catch (err) {
       return { targets, totals: null, needHype: 0n, needQuote: 0n, error: err.message };
@@ -148,10 +137,8 @@ export default function FundPanel({ scope, step, dev, wallets, quote, dryRun, re
   const short = shortHype > 0n || shortQuote > 0n;
 
   // The From → To line: what the rows say, before gas, weighed against the source.
-  const hypeInputs = wallets.map((w) => (entries[w.id] && entries[w.id].hype) || '');
-  const quoteInputs = wallets.map((w) => (entries[w.id] && entries[w.id].quote) || '');
-  const route = sendSummary({ sourceHype: dev && dev.hype, amounts: toBaseUnits(hypeInputs, 18) });
-  const quoteRoute = sendSummary({ sourceHype: dev && dev.quote, amounts: toBaseUnits(quoteInputs, decimals) });
+  const route = sendSummary({ sourceHype: dev && dev.hype, amounts: sentAmounts({ mode, wallets, entries, decimals: 18, field: 'hype' }) });
+  const quoteRoute = sendSummary({ sourceHype: dev && dev.quote, amounts: sentAmounts({ mode, wallets, entries, decimals, field: 'quote' }) });
 
   function split(column) {
     const total = column === 'hype' ? hypeTotal : quoteTotal;
@@ -294,6 +281,7 @@ export default function FundPanel({ scope, step, dev, wallets, quote, dryRun, re
               )}{' '}
               (plus gas)
               {route.unread && ' — source balance unread'}
+              {erc20 && quoteRoute.unread && ` — source ${symbol} balance unread`}
               {route.short > 0n && (
                 <>
                   {' '}
