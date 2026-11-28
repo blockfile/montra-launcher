@@ -1038,6 +1038,13 @@ input[type='radio'] {
   padding: 0;
   vertical-align: middle;
 }
+/* The range (the Sell amount) drew Chrome's own blue in both themes, a hue
+   from neither palette. It takes --indigo, the neutral-control ink the modal's
+   tick boxes already use: dragging it sets a share and spends nothing, and the
+   ink flips with the theme so the track holds its contrast on either ground. */
+input[type='range'] {
+  accent-color: var(--indigo);
+}
 input:hover:not(:disabled),
 select:hover:not(:disabled),
 textarea:hover:not(:disabled) {
