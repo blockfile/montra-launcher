@@ -15,7 +15,7 @@ import RecentJobsPanel from '../components/RecentJobsPanel.jsx';
 import HistoryPanel from '../components/HistoryPanel.jsx';
 import ActivityPanel from '../components/ActivityPanel.jsx';
 import { loadId, saveId } from '../lib/savedJob.js';
-import { STEPS, stepModel, visibleSteps } from '../lib/consoleSteps.js';
+import { STEPS, stepModel, stepState, visibleSteps } from '../lib/consoleSteps.js';
 
 const { isAddress } = units;
 const JOB_KEY = 'montra-launcher.launchJob';
@@ -37,7 +37,6 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
   const [data, setData] = useState({ dev: null, wallets: [] });
   const [loaded, setLoaded] = useState(false);
   const [token, setToken] = useState('');
-  const [tokenSymbol, setTokenSymbol] = useState('');
   const [history, setHistory] = useState([]);
   const [jobId, setJobIdState] = useState(() => loadId(JOB_KEY));
 
@@ -77,7 +76,6 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
       const last = list.find((l) => l && l.token);
       if (cancelled || !last) return;
       setToken((cur) => cur || last.token);
-      setTokenSymbol((cur) => cur || (last.params && last.params.symbol) || '');
     });
     return () => {
       cancelled = true;
@@ -93,11 +91,6 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
     // The history line appears once the job records it; refresh now and again shortly.
     loadHistory();
     setTimeout(loadHistory, 4000);
-  };
-  // A token typed or picked by hand: the old symbol no longer describes it.
-  const onToken = (value) => {
-    setToken(value);
-    setTokenSymbol('');
   };
   // The token a launch landed on becomes the sell and sweep token.
   const onLaunchToken = useCallback(
@@ -120,6 +113,14 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
   const walletCount = wallets.length;
   const launched = history.length > 0;
   const hasToken = isAddress(token);
+  // The symbol is read off the launch history by address, never stored beside the
+  // token, so it cannot describe a different token than the one in the box.
+  const tokenSymbol = useMemo(() => {
+    if (!hasToken) return '';
+    const want = token.toLowerCase();
+    const hit = history.find((l) => l && l.token && String(l.token).toLowerCase() === want);
+    return (hit && hit.params && hit.params.symbol) || '';
+  }, [history, token, hasToken]);
   // Primitive deps, not an object, so reporting upward cannot loop.
   useEffect(() => {
     if (onFacts) onFacts({ hasDev, walletCount, launched, hasToken });
@@ -133,7 +134,7 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
   // On the transfer view two operations in no fixed order are not a procedure,
   // so the number is dropped and only the title and state remain.
   const step = (key) => {
-    const s = byKey.get(key) || { ...STEPS.find((x) => x.key === key), state: 'later' };
+    const s = byKey.get(key) || { ...STEPS.find((x) => x.key === key), state: stepState(key, { hasDev, walletCount, launched, hasToken }) };
     const numbered = view !== 'transfer';
     return {
       n: numbered ? s.n : null,
@@ -181,7 +182,7 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
           allWallets={all}
           quote={quote}
           token={token}
-          setToken={onToken}
+          setToken={setToken}
           tokenSymbol={tokenSymbol}
           maxWallets={maxWallets}
           reload={reload}
@@ -229,7 +230,7 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
         <SellPanel
           step={step('sell')}
           token={token}
-          setToken={onToken}
+          setToken={setToken}
           wallets={all}
           quote={quote}
           dryRun={dryRun}
