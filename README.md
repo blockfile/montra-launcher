@@ -8,10 +8,10 @@ Design: `docs/superpowers/specs/2026-11-27-montra-launcher-console-design.md`.
 
 ## What it is
 
-A Node backend and a React console, with two pages:
+A Node backend and a React console, with two tabs:
 
-- **Transfer** holds the wallets. It generates them, funds them from the dev wallet, sweeps them back, sells their tokens and exports or deletes them.
-- **Launch** is where you launch. You pick the token details, the quote asset, the fee tier and the anti-snipe window. Preflight simulates everything and shows the plan. You then arm it and press LAUNCH + BUY. A live result panel follows the launch, the buys that come after it and the sells. History sits below it.
+- **Launch** holds the launch and the wallets it uses, in seven steps: the dev wallet (1), the bundle wallets, which you generate, import, export or delete (2), funding them from the dev wallet (3), the launch (4), its result (5), selling (6) and sweeping back into the dev wallet (7). For the launch you pick the token details, the quote asset, the fee tier and the anti-snipe window. Preflight simulates everything and shows the plan. You then arm it and press LAUNCH + BUY. The result panel follows the launch, the buys that come after it and the sells. History sits below it.
+- **Transfer** is a separate tool with wallets of its own: one source wallet and destination wallets, apart from the Launch tab's dev and bundle wallets. It sends from the source to the destinations, one to many, and sweeps them back (see [Transfer tab](#transfer-tab)).
 
 The server runs every launch, fund, sweep and sell as a job, and the console polls it. If the page is closed, the job carries on.
 
@@ -43,8 +43,9 @@ npm run check:live   # read-only checks against the real chain
 
 1. In `backend/.env`, set `DRY_RUN=false`, `KEYSTORE_PASSPHRASE` and `API_KEY`. The server refuses to start live without an API key. Lose the passphrase and the wallet keys are gone.
 2. Deposit HYPE to the dev wallet from a plain HyperEVM EOA (an ordinary address, not a contract).
-3. Transfer, then Fund. This spreads HYPE (and the quote asset, if it is not HYPE) to the buy wallets.
-4. Launch, then Preflight, then arm, then LAUNCH + BUY.
+3. On the Launch tab, step 3 (Fund the wallets). This sends HYPE (and the quote asset, if it is not HYPE) from the dev wallet to the bundle wallets.
+4. Step 4 (Launch): Preflight, then arm, then LAUNCH + BUY.
+5. Afterwards, sell in step 6 and sweep what is left back into the dev wallet in step 7, on the same tab.
 
 ### The first live run must be a tiny test
 
@@ -76,7 +77,7 @@ An earlier job signed a transaction from that wallet, and the console cannot yet
 
 Work through these in order.
 
-1. **Resume that job, by its id.** Open **Recent jobs** (on both pages), find the id from the message and press **Resume**. Resume checks whether the transaction landed, and records it if it did. Otherwise it sends the same signed bytes again. It never signs a second transaction for the same step, except for a trade that can only revert (step 2), which is re-quoted and signed fresh. A step marked `dropped` is skipped. Without the console, use `curl -X POST -H "x-api-key: $API_KEY" http://127.0.0.1:3100/api/<path>/<id>/resume`, where `<path>` is `transfer/fund`, `transfer/sweep`, `sell` or `launch`.
+1. **Resume that job, by its id.** Open **Recent jobs** (on both tabs), find the id from the message and press **Resume**. Resume checks whether the transaction landed, and records it if it did. Otherwise it sends the same signed bytes again. It never signs a second transaction for the same step, except for a trade that can only revert (step 2), which is re-quoted and signed fresh. A step marked `dropped` is skipped. Without the console, use `curl -X POST -H "x-api-key: $API_KEY" http://127.0.0.1:3100/api/<path>/<id>/resume`, where `<path>` is `transfer/fund`, `transfer/sweep`, `sell` or `launch`.
 2. **For a trade (a buy or a sell), wait for its deadline.** A buy carries a deadline 300 s after the block it was priced at, and a sell 20 s. The 409 for a trade gives the deadline as a block time. A trade counts as dead only when all of these hold, on two checks at least 15 s apart:
    - the latest block is past its deadline;
    - the wallet's nonce count at that same block shows the trade's nonce still unused;
@@ -115,7 +116,7 @@ If that job still has a send that may land, every new fund and sweep from the sa
 The Transfer tab moves HYPE (or a listed quote) between wallets of its own: a source wallet and destination wallets, kept apart from the Launch tab's dev and bundle wallets. Nothing on one tab touches the other's wallets.
 
 - **Send** pays the destinations one to many, straight from the source. **Sweep back to source** collects what is left from the destinations into the source.
-- Each source wallet has its own Montra daily send budget (600 non-trade sends a day), so a transfer does not spend the launch wallets' budget.
+- The source wallet is its own Montra account, so it has its own daily budget of 600 non-trade sends, apart from the dev wallet's. The per-connection limits are shared by both tabs, because the server sends for both from one connection: 20 sends a minute and 6,000 a day, of which 2,000 may be non-trade. A large send here uses the same allowance a launch on the Launch tab needs.
 - Every transfer is a direct, visible on-chain transfer. Nothing is routed or hidden.
 
 Recent jobs marks each fund and sweep job as Launch or Transfer.
@@ -166,6 +167,6 @@ Run exactly one instance. `ecosystem.config.js` uses `exec_mode: 'fork'` with `i
 
 - No Relay funding or wallet "seasoning".
 - No disperser or custom contracts: Montra's RPC would not carry them.
-- **No take-profit page yet.** Selling is manual, from the Transfer page.
+- **No take-profit page yet.** Selling is manual, from step 6 (Sell) on the Launch tab.
 - **No fee claiming yet.** Creator fees are not claimed by this console.
 - No dApp or token pages.
