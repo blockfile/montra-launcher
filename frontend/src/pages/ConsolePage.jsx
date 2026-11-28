@@ -1,0 +1,264 @@
+import { useCallback, useEffect, useMemo, useState } from 'react';
+import units from '../../../shared/units.js';
+import * as api from '../api.js';
+// App imports this page, so HYPE is only read inside the component (never at
+// module load), after both modules have finished evaluating.
+import { HYPE } from '../App.jsx';
+import DevWalletPanel from '../components/DevWalletPanel.jsx';
+import WalletsPanel from '../components/WalletsPanel.jsx';
+import FundPanel from '../components/FundPanel.jsx';
+import LaunchForm from '../components/LaunchForm.jsx';
+import LaunchResult from '../components/LaunchResult.jsx';
+import SellPanel from '../components/SellPanel.jsx';
+import SweepPanel from '../components/SweepPanel.jsx';
+import RecentJobsPanel from '../components/RecentJobsPanel.jsx';
+import HistoryPanel from '../components/HistoryPanel.jsx';
+import ActivityPanel from '../components/ActivityPanel.jsx';
+import { loadId, saveId } from '../lib/savedJob.js';
+import { STEPS, stepModel, visibleSteps } from '../lib/consoleSteps.js';
+
+const { isAddress } = units;
+const JOB_KEY = 'montra-launcher.launchJob';
+// The panels quote step numbers in their prose ("fund them in step 3").
+const NUMS = Object.fromEntries(STEPS.map((s) => [s.key, s.n]));
+
+// The readout is the toast: strings only, and a failure was already announced
+// by the api client, so an "ERROR:" line is not announced a second time.
+function report(message) {
+  if (typeof message === 'string' && message && !message.startsWith('ERROR')) api.notify(message, 'ok');
+}
+
+/**
+ * The whole console. Every panel is mounted once, here, and the active view only
+ * decides which are visible (`hidden`, never unmounted), so fund and sweep are
+ * the same instance on both tabs and a running job's poll survives a switch.
+ */
+export default function ConsolePage({ view, onFacts, health, menu, quote: quoteAddress, setQuote, dryRun, live }) {
+  const [data, setData] = useState({ dev: null, wallets: [] });
+  const [loaded, setLoaded] = useState(false);
+  const [token, setToken] = useState('');
+  const [tokenSymbol, setTokenSymbol] = useState('');
+  const [history, setHistory] = useState([]);
+  const [jobId, setJobIdState] = useState(() => loadId(JOB_KEY));
+
+  const native = useMemo(() => ({ address: HYPE, symbol: 'HYPE', decimals: 18, native: true }), []);
+  const quotes = (menu && menu.quotes) || [native];
+  // The app-level quote is the single source: this page only reads it and asks App to change it.
+  const quote =
+    quotes.find((q) => String(q.address).toLowerCase() === String(quoteAddress).toLowerCase()) || native;
+  const quoteArg = quote.native ? undefined : quote.address;
+  const tokenArg = isAddress(token) ? token : undefined;
+
+  const reload = useCallback(async () => {
+    const out = await api.wallets({ quote: quoteArg, token: tokenArg });
+    setData({ dev: out.dev || null, wallets: out.wallets || [] });
+    setLoaded(true);
+    return out;
+  }, [quoteArg, tokenArg]);
+  useEffect(() => {
+    reload().catch(() => setLoaded(true));
+  }, [reload]);
+
+  const loadHistory = useCallback(async () => {
+    try {
+      const { launches } = await api.launches();
+      setHistory(launches || []);
+      return launches || [];
+    } catch {
+      return [];
+    }
+  }, []);
+
+  // The token box starts from the latest launch, so a sell or sweep of what was
+  // just launched needs no copy and paste. Only while the operator has typed nothing.
+  useEffect(() => {
+    let cancelled = false;
+    loadHistory().then((list) => {
+      const last = list.find((l) => l && l.token);
+      if (cancelled || !last) return;
+      setToken((cur) => cur || last.token);
+      setTokenSymbol((cur) => cur || (last.params && last.params.symbol) || '');
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [loadHistory]);
+
+  const setJobId = (id) => {
+    setJobIdState(id);
+    saveId(JOB_KEY, id);
+  };
+  const onLaunched = (job) => {
+    setJobId(job.id);
+    // The history line appears once the job records it; refresh now and again shortly.
+    loadHistory();
+    setTimeout(loadHistory, 4000);
+  };
+  // A token typed or picked by hand: the old symbol no longer describes it.
+  const onToken = (value) => {
+    setToken(value);
+    setTokenSymbol('');
+  };
+  // The token a launch landed on becomes the sell and sweep token.
+  const onLaunchToken = useCallback(
+    (t) => {
+      setToken((cur) => (cur === t ? cur : t));
+      loadHistory();
+    },
+    [loadHistory]
+  );
+
+  const { dev, wallets } = data;
+  const all = dev ? [dev, ...wallets] : wallets;
+  const maxWallets = (health && health.maxWallets) || 25;
+  const explorer = (health && health.explorer) || '';
+  const admin = Boolean(health && health.admin);
+  const me = (health && health.user) || '';
+  const credential = health ? me || 'local' : '';
+
+  const hasDev = Boolean(dev);
+  const walletCount = wallets.length;
+  const launched = history.length > 0;
+  const hasToken = isAddress(token);
+  // Primitive deps, not an object, so reporting upward cannot loop.
+  useEffect(() => {
+    if (onFacts) onFacts({ hasDev, walletCount, launched, hasToken });
+  }, [onFacts, hasDev, walletCount, launched, hasToken]);
+
+  const visible = visibleSteps(view);
+  const show = (key) => visible.some((s) => s.key === key);
+  const model = stepModel(view, { hasDev, walletCount, launched, hasToken });
+  const byKey = new Map(model.map((s) => [s.key, s]));
+  const lastKey = visible.length ? visible[visible.length - 1].key : null;
+  // On the transfer view two operations in no fixed order are not a procedure,
+  // so the number is dropped and only the title and state remain.
+  const step = (key) => {
+    const s = byKey.get(key) || { ...STEPS.find((x) => x.key === key), state: 'later' };
+    const numbered = view !== 'transfer';
+    return {
+      n: numbered ? s.n : null,
+      label: numbered ? undefined : 'Transfer',
+      id: s.id,
+      title: s.title,
+      state: s.state,
+      last: key === lastKey,
+    };
+  };
+
+  return (
+    <div>
+      <div className="row">
+        <span className="ctl-label">Quote</span>
+        <select value={quote.address} onChange={(e) => setQuote(e.target.value)} title="the asset the launch is priced in">
+          {quotes.map((q) => (
+            <option key={q.address} value={q.address}>
+              {q.symbol}
+            </option>
+          ))}
+        </select>
+        <span className="hint">
+          {quote.native
+            ? 'HYPE is the gas token and the default quote'
+            : `${quote.symbol} is an ERC-20 quote: funding sends HYPE for gas and ${quote.symbol} for the buy`}
+        </span>
+      </div>
+
+      <div hidden={!show('dev')}>
+        <DevWalletPanel
+          step={step('dev')}
+          dev={dev}
+          wallets={all}
+          quote={quote}
+          explorer={explorer}
+          reload={reload}
+          report={report}
+        />
+      </div>
+      <div hidden={!show('wallets')}>
+        <WalletsPanel
+          step={step('wallets')}
+          wallets={wallets}
+          allWallets={all}
+          quote={quote}
+          token={token}
+          setToken={onToken}
+          tokenSymbol={tokenSymbol}
+          maxWallets={maxWallets}
+          reload={reload}
+          report={report}
+          nums={NUMS}
+        />
+      </div>
+      <div hidden={!show('fund')}>
+        <FundPanel
+          step={step('fund')}
+          dev={dev}
+          wallets={wallets}
+          quote={quote}
+          dryRun={dryRun}
+          reload={reload}
+          report={report}
+          nums={NUMS}
+        />
+      </div>
+      <div hidden={!show('launch')}>
+        <LaunchForm
+          step={step('launch')}
+          menu={menu}
+          quote={quote}
+          quotes={quotes}
+          setQuote={setQuote}
+          wallets={wallets}
+          dev={dev}
+          dryRun={dryRun}
+          live={live}
+          onLaunched={onLaunched}
+          report={report}
+        />
+      </div>
+      <div hidden={!show('result')}>
+        <LaunchResult
+          step={step('result')}
+          jobId={jobId}
+          onToken={onLaunchToken}
+          onGone={() => setJobId(null)}
+          report={report}
+        />
+      </div>
+      <div hidden={!show('sell')}>
+        <SellPanel
+          step={step('sell')}
+          token={token}
+          setToken={onToken}
+          wallets={all}
+          quote={quote}
+          dryRun={dryRun}
+          reload={reload}
+          report={report}
+        />
+      </div>
+      <div hidden={!show('sweep')}>
+        <SweepPanel
+          step={step('sweep')}
+          wallets={wallets}
+          quote={quote}
+          token={token}
+          tokenSymbol={tokenSymbol}
+          dryRun={dryRun}
+          reload={reload}
+          report={report}
+        />
+      </div>
+      <div>
+        <RecentJobsPanel dryRun={dryRun} report={report} />
+      </div>
+      <div hidden={view !== 'launch'}>
+        <HistoryPanel entries={history} explorer={explorer} />
+      </div>
+      <div hidden={view !== 'launch'}>
+        <ActivityPanel credential={credential} admin={admin} me={me} />
+      </div>
+      {!loaded && <p className="hint">loading wallets…</p>}
+    </div>
+  );
+}

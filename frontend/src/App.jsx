@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useMemo, useState } from 'react';
 import { LazyMotion, MotionConfig, domMax } from 'framer-motion';
 import { LuRocket, LuArrowRightLeft } from 'react-icons/lu';
 import ThemeToggle from './ThemeToggle.jsx';
@@ -6,8 +6,8 @@ import * as api from './api.js';
 import { getApiKey, setApiKey } from './api.js';
 import { shortAddress } from './format.js';
 import Toaster from './components/Toaster.jsx';
-import TransferPage from './pages/TransferPage.jsx';
-import LaunchPage from './pages/LaunchPage.jsx';
+import ConsolePage from './pages/ConsolePage.jsx';
+import { stepModel } from './lib/consoleSteps.js';
 
 const PAGE_TITLE = { transfer: 'Transfer', launch: 'Launch' };
 const PAGE_KEY = 'montra-launcher.page';
@@ -43,6 +43,9 @@ export default function App() {
   const [menu, setMenu] = useState(null);
   const [quote, setQuote] = useState(HYPE);
   const [key, setKey] = useState(getApiKey);
+  const [facts, setFacts] = useState({ hasDev: false, walletCount: 0, launched: false, hasToken: false });
+  // Not drawn until the sidebar nav is wired to it.
+  const navSteps = useMemo(() => stepModel('launch', facts), [facts]);
 
   const setPage = (p) => {
     setPageState(p);
@@ -140,8 +143,8 @@ export default function App() {
               {PAGE_TITLE[page]}
               <span className="sub">
                 {page === 'transfer'
-                  ? 'dev wallet, bundle wallets, funding and the sweep'
-                  : 'launch with the first buy, wallet buys, selling'}
+                  ? 'move funds between the dev wallet and the bundle wallets'
+                  : 'the whole run: wallets, funding, launch, sell and sweep'}
               </span>
             </div>
 
@@ -246,14 +249,9 @@ export default function App() {
                   </ul>
                 </div>
               )}
-              {/* Both pages stay mounted and only `hidden` toggles, so form state
-                  and a running job's poll survive a page switch. */}
-              <div hidden={page !== 'transfer'}>
-                <TransferPage {...common} />
-              </div>
-              <div hidden={page !== 'launch'}>
-                <LaunchPage {...common} />
-              </div>
+              {/* One page, mounted once: the tab only toggles `hidden`, so form
+                  state and a running job's poll survive a switch. */}
+              <ConsolePage view={page} onFacts={setFacts} {...common} />
             </main>
           </div>
 
