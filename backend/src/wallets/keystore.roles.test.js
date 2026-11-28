@@ -42,3 +42,31 @@ test('an unknown role is refused by generate, importKeys and setRole', () => {
   assert.throws(() => ks.setRole(w.id, 'v2bundle'), /unknown role/);
   assert.equal(ks.list().length, 1, 'a refused role must not leave a wallet behind');
 });
+
+test('source and dest are roles; source is a singleton, dest is not', () => {
+  const ks = freshKeystore();
+  const [s] = ks.generate(1, { role: 'source' });
+  assert.equal(s.role, 'source');
+  assert.throws(() => ks.generate(1, { role: 'source' }), /a source wallet already exists/);
+  const dests = ks.generate(3, { role: 'dest' });
+  assert.deepEqual(dests.map((w) => w.role), ['dest', 'dest', 'dest']);
+  assert.throws(() => ks.generate(1, { role: 'sourcee' }), /unknown role/);
+});
+
+test('restore refuses an archived source when a source exists', () => {
+  const ks = freshKeystore();
+  const [first] = ks.generate(1, { role: 'source' });
+  ks.remove(first.id);
+  ks.generate(1, { role: 'source' });
+  const archived = ks.archived().find((w) => w.address.toLowerCase() === first.address.toLowerCase());
+  assert.ok(archived, 'the removed source is archived');
+  assert.throws(() => ks.restore(archived.id), /a source wallet already exists/);
+});
+
+test('devWallet and bundleWallets never return a source or dest wallet', () => {
+  const ks = freshKeystore();
+  ks.generate(1, { role: 'source' });
+  ks.generate(2, { role: 'dest' });
+  assert.throws(() => ks.devWallet(), /no dev wallet/);
+  assert.equal(ks.bundleWallets().length, 0);
+});

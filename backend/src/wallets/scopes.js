@@ -1,0 +1,39 @@
+'use strict';
+
+// Which wallets a request works on. The Launch tab's dev wallet funds its bundle
+// wallets; the Transfer tab's source wallet sends to its destination wallets. The two
+// scopes share no role, so a request in one cannot name a wallet of the other — the
+// isolation is a property of these four strings, enforced on the server.
+//
+// Neither scope routes money anywhere but directly from its source to its targets.
+
+const SCOPES = Object.freeze({
+  launch: Object.freeze({ name: 'launch', source: 'dev', targets: 'bundle', approvesRouter: true }),
+  transfer: Object.freeze({ name: 'transfer', source: 'source', targets: 'dest', approvesRouter: false }),
+});
+
+const fail = (status, message) => Object.assign(new Error(message), { status });
+
+/** The scope a request names. Missing means launch, so older callers keep their meaning. */
+function scopeOf(name) {
+  if (name === undefined || name === null || name === '') return SCOPES.launch;
+  if (typeof name === 'string' && Object.prototype.hasOwnProperty.call(SCOPES, name)) return SCOPES[name];
+  throw fail(400, `scope must be "launch" or "transfer" (got "${String(name)}")`);
+}
+
+/** The scope's source wallet, or a 404 that says which one is missing. */
+function sourceWallet(ks, scope) {
+  const w = ks.walletWithRole(scope.source);
+  if (!w) throw fail(404, `no ${scope.source} wallet yet — generate or import one first`);
+  return w;
+}
+
+function targetWallets(ks, scope) {
+  return ks.walletsWithRole(scope.targets);
+}
+
+function rolesOf(scope) {
+  return [scope.source, scope.targets];
+}
+
+module.exports = { SCOPES, scopeOf, sourceWallet, targetWallets, rolesOf };

@@ -95,14 +95,15 @@ function randomPrivateKey() {
   }
 }
 
-// The only two roles. 'dev' signs the launch, makes the creator's first buy and
-// funds the bundle; 'bundle' wallets buy after the launch lands, at most
-// MAX_WALLETS of them (checked in routes/wallets.js). add() refuses an unknown
-// role, as does setRole().
-const ROLES = new Set(['dev', 'bundle']);
-// One dev wallet per user: it signs the launch and is the funding source, and a
-// second one would make "the dev wallet" ambiguous.
-const SINGLETON_ROLES = new Set(['dev']);
+// The only four roles, in two scopes (wallets/scopes.js). Launch: 'dev' signs the
+// launch, makes the creator's first buy and funds the bundle; 'bundle' wallets buy
+// after the launch lands, at most MAX_WALLETS of them (checked in routes/wallets.js).
+// Transfer: 'source' sends to the 'dest' wallets. add() refuses an unknown role, as
+// does setRole().
+const ROLES = new Set(['dev', 'bundle', 'source', 'dest']);
+// One dev and one source wallet per user: each is its scope's funding source, and a
+// second one would make "the dev wallet" / "the source wallet" ambiguous.
+const SINGLETON_ROLES = new Set(['dev', 'source']);
 const instances = new Map();
 // Same alphabet as users.slug() (backend/src/users/users.js). Duplicated
 // rather than imported: this module deliberately consumes nothing from the
@@ -499,8 +500,8 @@ function build(userId) {
     if (store.wallets.some((w) => w.address.toLowerCase() === record.address.toLowerCase())) {
       throw new Error(`wallet ${record.address} is already in the keystore`);
     }
-    if (record.role === 'dev' && store.wallets.some((w) => w.role === 'dev')) {
-      throw new Error('a dev wallet already exists — delete it first');
+    if (SINGLETON_ROLES.has(record.role) && store.wallets.some((w) => w.role === record.role)) {
+      throw new Error(`a ${record.role} wallet already exists — delete it first`);
     }
 
     const key = bin.decrypt(record);
