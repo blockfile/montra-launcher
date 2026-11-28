@@ -22,8 +22,9 @@ async function step(ctx, handle, key, opts) {
   return out;
 }
 
-// job.data = { scope: 'launch'|'transfer' (absent = launch), quote, mode: 'exact'|'topup', approveQuote, targets: [{ walletId, address, hypeWei, quoteWei }] }
+// job.data = { scope: 'launch'|'transfer' (absent = launch), sourceAddress (absent on older jobs), quote, mode: 'exact'|'topup', approveQuote, targets: [{ walletId, address, hypeWei, quoteWei }] }
 // `scope` (default launch) says whose source signs and whether the targets approve the router.
+// `sourceAddress` is the source the job was created for; the resume route refuses any other.
 async function runFund(ctx, handle, { keystore, scope = SCOPES.launch }) {
   const { quote, mode, approveQuote, targets } = handle.get().data;
   const isErc20 = getAddress(quote) !== HYPE;

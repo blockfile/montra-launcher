@@ -38,6 +38,16 @@ function assertJobTargets(ks, scope, entries, user) {
   }
 }
 const targetName = (scope) => (scope.targets === 'bundle' ? 'bundle' : 'destination');
+// A job pays from (fund) or sweeps into (sweep) the source it was created for, never a wallet that
+// replaced it since: the operator confirmed that address, not the role. A job saved before
+// sourceAddress was recorded has none, and resumes from the current source as it always did.
+function assertJobSource(job, src) {
+  const was = job.data && job.data.sourceAddress;
+  if (was === undefined || was === null) return;
+  if (String(was).toLowerCase() !== src.address.toLowerCase()) {
+    throw conflict(`this job was created for source ${was}; the current source is ${src.address}; it cannot be resumed`);
+  }
+}
 
 async function quoteDecimals(ctx, quote) {
   if (getAddress(quote) === HYPE) return 18;
@@ -80,7 +90,7 @@ module.exports = function transferRoutes(ctx) {
       // An earlier job that failed unconfirmed is not running, so the runner lock
       // does not see it, and balances cannot see a transfer still in the inbox.
       await assertNoPendingSends(ctx, req.user.id, [src.address, ...parsed.map((p) => p.address)]);
-      const job = ctx.jobs.create(req.user.id, 'fund', { quote: quoteAddr, mode, scope: scope.name, approveQuote: scope.approvesRouter && Boolean(approveQuote), targets: parsed, dryRun: Boolean(ctx.config.dryRun) });
+      const job = ctx.jobs.create(req.user.id, 'fund', { quote: quoteAddr, mode, scope: scope.name, sourceAddress: src.address, approveQuote: scope.approvesRouter && Boolean(approveQuote), targets: parsed, dryRun: Boolean(ctx.config.dryRun) });
       assertSameMode(ctx, job);
       const started = start(req, job, [src.address, ...parsed.map((p) => p.address)], (h) => runFund(ctx, h, { keystore: ks, scope }));
       res.json({ job: publicJob(started) });
@@ -98,6 +108,7 @@ module.exports = function transferRoutes(ctx) {
       // The job's own scope decides, never the request's. A record saved before scopes has none: launch.
       const scope = scopeOf(job.data.scope);
       const src = sourceWallet(ks, scope);
+      assertJobSource(job, src);
       assertJobTargets(ks, scope, job.data.targets, req.user.id);
       const started = start(req, job, [src.address, ...job.data.targets.map((t) => t.address)], (h) => runFund(ctx, h, { keystore: ks, scope }));
       res.json({ job: publicJob(started) });
@@ -111,7 +122,7 @@ module.exports = function transferRoutes(ctx) {
       const { walletIds, token, quote } = req.body || {};
       if (!Array.isArray(walletIds) || !walletIds.length) throw badRequest('no wallets');
       // The scope's target wallets only: its source is the destination and is never swept.
-      sourceWallet(ks, scope); // a missing source is a 404 before anything is planned
+      const src = sourceWallet(ks, scope); // a missing source is a 404 before anything is planned
       const owned = new Map(targetWallets(ks, scope).map((w) => [w.id, w]));
       const seen = new Set();
       const wallets = walletIds.map((id) => {
@@ -131,7 +142,7 @@ module.exports = function transferRoutes(ctx) {
       const accounts = wallets.map((w) => w.address);
       await assertSendsOpen(ctx);
       await assertNoPendingSends(ctx, req.user.id, accounts);
-      const job = ctx.jobs.create(req.user.id, 'sweep', { scope: scope.name, walletIds: wallets.map((w) => w.id), tokens, dryRun: Boolean(ctx.config.dryRun) });
+      const job = ctx.jobs.create(req.user.id, 'sweep', { scope: scope.name, sourceAddress: src.address, walletIds: wallets.map((w) => w.id), tokens, dryRun: Boolean(ctx.config.dryRun) });
       assertSameMode(ctx, job);
       const started = start(req, job, accounts, (h) => runSweep(ctx, h, { keystore: ks, scope }));
       res.json({ job: publicJob(started) });
@@ -147,7 +158,7 @@ module.exports = function transferRoutes(ctx) {
       await assertSendsOpen(ctx);
       const ks = keystoreFor(req.user.id);
       const scope = scopeOf(job.data.scope);
-      sourceWallet(ks, scope);
+      assertJobSource(job, sourceWallet(ks, scope));
       assertJobTargets(ks, scope, job.data.walletIds.map((walletId) => ({ walletId })), req.user.id);
       const byId = new Map(targetWallets(ks, scope).map((w) => [w.id, w.address]));
       const accounts = job.data.walletIds.map((id) => byId.get(id));

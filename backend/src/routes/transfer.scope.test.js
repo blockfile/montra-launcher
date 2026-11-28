@@ -404,3 +404,75 @@ test('pin: a scopeless (launch) sweep job naming a DEST wallet is refused on res
     assert.equal(ctx.jobs.get('default', job.id).status, 'failed');
   });
 });
+
+test('a new fund or sweep job records the address of the source it was confirmed for', async () => {
+  const { SRC, DEV, B, D } = seed();
+  const ctx = makeCtx();
+  await withServer(ctx, async (base) => {
+    let { job } = await (await post(base, '/api/transfer/fund', { scope: 'transfer', targets: [{ walletId: D[0].id, hype: '0.05' }] })).json();
+    assert.equal(job.data.sourceAddress, SRC.address);
+    await until(() => ctx.jobs.get('default', job.id).status === 'done');
+    ({ job } = await (await post(base, '/api/transfer/fund', { targets: [{ walletId: B[0].id, hype: '0.05' }] })).json());
+    assert.equal(job.data.sourceAddress, DEV.address);
+    await until(() => ctx.jobs.get('default', job.id).status === 'done');
+    ({ job } = await (await post(base, '/api/transfer/sweep', { scope: 'transfer', walletIds: [D[1].id] })).json());
+    assert.equal(job.data.sourceAddress, SRC.address);
+    await until(() => ctx.jobs.get('default', job.id).status === 'done');
+  });
+});
+
+test('resume refuses (409) a fund or sweep job whose source was replaced since it was created: nothing signed, nothing locked', async () => {
+  const { ks, SRC, D } = seed();
+  const ctx = makeCtx();
+  await withServer(ctx, async (base) => {
+    const { job: fund } = await (await post(base, '/api/transfer/fund', { scope: 'transfer', targets: [{ walletId: D[0].id, hype: '0.05' }] })).json();
+    await until(() => ctx.jobs.get('default', fund.id).status === 'done');
+    const { job: sweep } = await (await post(base, '/api/transfer/sweep', { scope: 'transfer', walletIds: [D[1].id] })).json();
+    await until(() => ctx.jobs.get('default', sweep.id).status === 'done');
+    for (const id of [fund.id, sweep.id]) ctx.jobs.update('default', id, (j) => { j.status = 'failed'; });
+    const sent = ctx.sends.length;
+    const started = ctx.starts.length;
+
+    // The source is deleted and a new one generated in its place.
+    ks.remove(SRC.id);
+    const [NEW] = ks.generate(1, { role: 'source' });
+    for (const p of [`/api/transfer/fund/${fund.id}/resume`, `/api/transfer/sweep/${sweep.id}/resume`]) {
+      const r = await post(base, p, {});
+      assert.equal(r.status, 409);
+      assert.equal(
+        (await r.json()).error,
+        `this job was created for source ${SRC.address}; the current source is ${NEW.address}; it cannot be resumed`
+      );
+    }
+    assert.equal(ctx.sends.length, sent);
+    assert.equal(ctx.starts.length, started);
+  });
+});
+
+test('a job saved without sourceAddress resumes as before, from the current source', async () => {
+  const { ks, SRC, D } = seed();
+  const ctx = makeCtx();
+  const job = failedJob(ctx, 'fund', { scope: 'transfer', quote: HYPE0, mode: 'exact', approveQuote: false, targets: [{ walletId: D[0].id, address: D[0].address, hypeWei: '1000', quoteWei: '0' }] });
+  assert.equal(job.data.sourceAddress, undefined);
+  ks.remove(SRC.id);
+  const [NEW] = ks.generate(1, { role: 'source' });
+  await withServer(ctx, async (base) => {
+    assert.equal((await post(base, `/api/transfer/fund/${job.id}/resume`, {})).status, 200);
+    await until(() => ctx.jobs.get('default', job.id).status === 'done');
+    assert.deepEqual(ctx.sends.map((s) => [s.from, s.to]), [[NEW.address, D[0].address]]);
+  });
+});
+
+test('a job whose recorded source is the current one resumes, whatever the case of the address', async () => {
+  const { SRC, DEV, B, D } = seed();
+  const ctx = makeCtx();
+  const fund = failedJob(ctx, 'fund', { scope: 'transfer', sourceAddress: SRC.address.toLowerCase(), quote: HYPE0, mode: 'exact', approveQuote: false, targets: [{ walletId: D[0].id, address: D[0].address, hypeWei: '1000', quoteWei: '0' }] });
+  const sweep = failedJob(ctx, 'sweep', { sourceAddress: DEV.address, walletIds: [B[0].id], tokens: [] });
+  await withServer(ctx, async (base) => {
+    assert.equal((await post(base, `/api/transfer/fund/${fund.id}/resume`, {})).status, 200);
+    await until(() => ctx.jobs.get('default', fund.id).status === 'done');
+    assert.equal((await post(base, `/api/transfer/sweep/${sweep.id}/resume`, {})).status, 200);
+    await until(() => ctx.jobs.get('default', sweep.id).status === 'done');
+    assert.deepEqual(ctx.sends.map((s) => [s.from, s.to]), [[SRC.address, D[0].address], [B[0].address, DEV.address]]);
+  });
+});

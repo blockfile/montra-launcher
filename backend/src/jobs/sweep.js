@@ -15,7 +15,8 @@ function inFlight(handle, key) {
   return Boolean(s && (s.status === 'mined' || s.status === 'dropped' || ((s.status === 'signed' || s.status === 'sent') && s.raw)));
 }
 
-// job.data = { scope: 'launch'|'transfer' (absent = launch), walletIds, tokens: string[] }
+// job.data = { scope: 'launch'|'transfer' (absent = launch), sourceAddress (absent on older jobs), walletIds, tokens: string[] }
+// `sourceAddress` is the source the job was created for; the resume route refuses any other.
 async function runSweep(ctx, handle, { keystore, scope = SCOPES.launch }) {
   const { walletIds, tokens = [] } = handle.get().data;
   const src = jobSource(keystore, scope).address;
