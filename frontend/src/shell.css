@@ -17,7 +17,7 @@
      WORDS IN INTER, VALUES IN MONO.  A tab name, a nav row, a label, a mode
        are words, so they take --ui. What a machine printed — a chain id, an
        address, a chip's value, a status-line figure — takes --data.
-     THE CELL IS THE UNIT.  Nav rows are --row (28px). Tags are one 20px line.
+     THE CELL IS THE UNIT.  Nav rows are --row (32px). Tags are a 20px box.
        Metrics come from --sidebar-w / --topbar-h / --statusbar-h so the frame
        cannot drift from the token layer.
 
@@ -97,13 +97,15 @@
 
    THE 3px TOP PAD IS A PARITY CORRECTION, NOT A SPACING CHOICE. The cell is
    --topbar-h (40px) border-box and spends 1px of it on the rule below, so the
-   content field is an ODD 39px; centring a 20px line in it lands the word and
-   the glyph on 9.5, half a pixel off the grid, with the cap band 1.5px above
-   the cell's centre. Padding the top by 3 makes the field an even 36 and the
-   whole cell resolves to integers: glyph top 11, baseline 25, cap centre 20.00
-   — the cell's exact centre. The topbar carries the identical correction, and
-   it has to: these two cells sit side by side across the top of the app, so an
-   error in one is read against the other. */
+   content field is an ODD 39px; centring the 22px line and the 20px glyph in
+   it puts the word on 8.5 and the glyph on 9.5, half a pixel off the grid.
+   Padding the top by 3 makes the field an even 36 and the cell resolves to
+   integers: word top 10, glyph top 11, baseline 26. What it no longer does at
+   this scale is centre the type: the cap band's centre is ~20.9 and the
+   glyph's 21, both about a pixel below the cell's centre (20). The topbar
+   carries the identical correction, so its title sits on the same baseline,
+   26, and it has to: these two cells sit side by side across the top of the
+   app, so an error in one is read against the other. */
 .side-brand {
   display: flex;
   align-items: center;
@@ -324,10 +326,10 @@
   gap: var(--s3);
   /* Same 3px parity correction as .side-brand, and for the same reason: 40px
      border-box less the 1px rule is an odd 39px field, which puts every child
-     on a half-pixel (title 9.5, sub 11.5, mode chip 9.5) and lifts the title's
-     cap band 1.5px above the bar's centre. Padding the top by 3 makes it an
-     even 36: title top 11, baseline 25, cap centre 20.00 = the bar's centre.
-     The horizontal value is untouched. */
+     on a half-pixel (title 8.5, sub 11.5, chips 9.5). Padding the top by 3
+     makes it an even 36: title top 10, chips 11, and the title and its sub on
+     baseline 26, the brand word's. As there, the cap band lands ~0.9px below
+     the bar's centre. The horizontal value is untouched. */
   padding: 3px var(--s4) 0;
   background: var(--panel-2);
   border-bottom: 1px solid var(--rule-strong);
@@ -494,9 +496,10 @@
   gap: var(--s4);
   /* Parity again, and here it also has to survive a state change. The bar is
      --statusbar-h (24px) border-box; the dry rule costs 1px, leaving an odd 23
-     that put every readout on a half-pixel and its cap band 0.5px above centre.
-     1px of top padding makes the field an even 22 — one baseline, on the grid,
-     cap centre exactly on the bar's centre.
+     that puts every 16px readout line on a half-pixel (top 4.5, baseline
+     16.5). 1px of top padding makes the field an even 22: line top 5, one
+     baseline at 17, cap centre 13 — half a pixel below the middle of the 23px
+     under the rule, the nearest a whole-pixel line can sit.
 
      The live variant swaps that 1px rule for a 2px one, which flips the parity
      back, so .app-shell.is-live .statusbar takes this padding off again. Both
@@ -521,13 +524,15 @@
   color: var(--ink);
   font-family: var(--data);
   font-size: var(--fs-small);
-  /* An 11px inline inside the bar's 10px/16px strut grows the line box to 17px
-     and drags its own baseline half a pixel off everyone else's — so the items
-     carrying a value sat on a different baseline from the items that don't,
-     two baselines in one 24px bar. Capping the inline's line box below the
-     strut's 16px takes it out of the line-height calculation entirely. It sets
-     no size, weight or colour, and inline boxes are not clipped by
-     line-height, so nothing about the glyphs changes. */
+  /* A GUARD. A value inline taller than the bar's strut grows the line box and
+     drags its baseline off the items that carry no value — two baselines in
+     one 24px bar, which is what an 11px value in the old 10px/16px strut did.
+     At today's sizes (a 12px --data inline in the 11px/16px --t-micro strut) it
+     fits either way: 16px line box, baseline 17, with or without this cap.
+     Capping the inline's line box below the strut's 16px keeps it out of the
+     line-height calculation if the faces change. It sets no size, weight or
+     colour, and inline boxes are not clipped by line-height, so nothing about
+     the glyphs changes. */
   line-height: 13px;
   font-weight: 700;
   letter-spacing: var(--ls-body);
@@ -730,7 +735,7 @@ button.btn-primary:hover:not(:disabled),
   }
   .side-brand {
     height: var(--row);
-    /* The cell shrinks to --row but keeps its rule, so the field is an odd 27
+    /* The cell shrinks to --row but keeps its rule, so the field is an odd 31
        and needs the same 3px correction the full-height cell takes. */
     padding: 3px var(--s3) 0;
   }
@@ -817,9 +822,9 @@ button.btn-primary:hover:not(:disabled),
   }
 }
 
-/* Transfer page: one status cell per step of a fund or sweep job. The status
-   ("mined", "refused: NONCE") is the value side of a status readout, so it
-   takes the data face. */
+/* A job's status cell: per step of a fund, sweep or sell job, the launch
+   result and the recent jobs. The status ("mined", "refused: NONCE") is the
+   value side of a status readout, so it takes the data face. */
 .job-cell {
   font-family: var(--data);
   font-size: 12px;

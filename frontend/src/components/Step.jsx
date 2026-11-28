@@ -9,17 +9,18 @@ import { LuCheck } from 'react-icons/lu';
 /**
  * One station of the launch sequence.
  *
- * The console is a procedure, not a dashboard: six things, in one order, each of
- * which spends money or destroys keys if taken out of turn. So the page is drawn
- * as the procedure — a hairline running down the left edge, threading a numbered
- * node per step, with the stretch behind you filled in. The order on screen IS
- * the order of work, and the line is what says so.
+ * The console is a procedure, not a dashboard: seven things, in one order, each
+ * of which spends money or destroys keys if taken out of turn. So the page is
+ * drawn as the procedure — a hairline running down the left edge, threading a
+ * numbered node per step, with the stretch behind you filled in. The order on
+ * screen IS the order of work, and the line is what says so.
  *
  * Colour is the palette's existing vocabulary and nothing new:
  *
- *   jade   done — already true, past tense, the same colour the checklist used
- *   amber  now  — the step that wants attention, the same colour as a primary
- *   grey   later — neither ready, dangerous, nor confirmed
+ *   jade  done  — already true, past tense: the number on a jade fill
+ *   ink   now   — ready and not done: a full-ink number on a raised fill. Not
+ *                 amber, which inside a pane belongs to its one spend button
+ *   grey  later — neither ready, dangerous, nor confirmed
  *
  * Vermilion is deliberately absent. Being early in a sequence is not dangerous,
  * and spending the irreversible colour here would blunt it where it means
