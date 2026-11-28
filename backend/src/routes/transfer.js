@@ -10,9 +10,12 @@ const { runFund } = require('../jobs/fund');
 const { runSweep } = require('../jobs/sweep');
 const { assertNoPendingSends, assertSendsOpen } = require('../jobs/pending');
 const { publicJob, assertSameMode } = require('./jobView');
+const { scopeOf, sourceWallet, targetWallets } = require('../wallets/scopes');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
+// What the scope's target wallets are called to the user.
+const targetName = (scope) => (scope.targets === 'bundle' ? 'bundle' : 'destination');
 
 async function quoteDecimals(ctx, quote) {
   if (getAddress(quote) === HYPE) return 18;
@@ -32,31 +35,32 @@ module.exports = function transferRoutes(ctx) {
   r.post('/transfer/fund', requireApiKey, async (req, res, next) => {
     try {
       const ks = keystoreFor(req.user.id);
+      const scope = scopeOf(req.body && req.body.scope);
       const { quote = HYPE, mode = 'exact', approveQuote = true, targets = [] } = req.body || {};
       if (!['exact', 'topup'].includes(mode)) throw badRequest('mode must be "exact" or "topup"');
       if (!Array.isArray(targets) || !targets.length) throw badRequest('no targets');
       let quoteAddr;
       try { quoteAddr = getAddress(quote); } catch { throw badRequest('quote is not an address'); }
       const decimals = await quoteDecimals(ctx, quoteAddr);
-      const bundle = new Map(ks.bundleWallets().map((w) => [w.id, w]));
+      const owned = new Map(targetWallets(ks, scope).map((w) => [w.id, w]));
       const seen = new Set();
       const parsed = targets.map((t) => {
-        const w = bundle.get(t && t.walletId);
-        if (!w) throw badRequest(`${t && t.walletId} is not one of your bundle wallets`);
+        const w = owned.get(t && t.walletId);
+        if (!w) throw badRequest(`${t && t.walletId} is not one of your ${targetName(scope)} wallets`);
         if (seen.has(w.id)) throw badRequest(`${w.label || w.address} is listed twice`);
         seen.add(w.id);
         try {
           return { walletId: w.id, address: w.address, hypeWei: parseUnits(t.hype || '0', 18).toString(), quoteWei: parseUnits(t.quote || '0', decimals).toString() };
         } catch (e) { throw badRequest(`${w.label || w.address}: ${e.message}`); }
       });
-      const dev = ks.devWallet();
+      const src = sourceWallet(ks, scope);
       await assertSendsOpen(ctx);
       // An earlier job that failed unconfirmed is not running, so the runner lock
       // does not see it, and balances cannot see a transfer still in the inbox.
-      await assertNoPendingSends(ctx, req.user.id, [dev.address, ...parsed.map((p) => p.address)]);
-      const job = ctx.jobs.create(req.user.id, 'fund', { quote: quoteAddr, mode, approveQuote: Boolean(approveQuote), targets: parsed, dryRun: Boolean(ctx.config.dryRun) });
+      await assertNoPendingSends(ctx, req.user.id, [src.address, ...parsed.map((p) => p.address)]);
+      const job = ctx.jobs.create(req.user.id, 'fund', { quote: quoteAddr, mode, scope: scope.name, approveQuote: scope.approvesRouter && Boolean(approveQuote), targets: parsed, dryRun: Boolean(ctx.config.dryRun) });
       assertSameMode(ctx, job);
-      const started = start(req, job, [dev.address, ...parsed.map((p) => p.address)], (h) => runFund(ctx, h, { keystore: ks }));
+      const started = start(req, job, [src.address, ...parsed.map((p) => p.address)], (h) => runFund(ctx, h, { keystore: ks, scope }));
       res.json({ job: publicJob(started) });
     } catch (err) { next(err); }
   });
@@ -69,7 +73,10 @@ module.exports = function transferRoutes(ctx) {
       assertSameMode(ctx, job);
       await assertSendsOpen(ctx);
       const ks = keystoreFor(req.user.id);
-      const started = start(req, job, [ks.devWallet().address, ...job.data.targets.map((t) => t.address)], (h) => runFund(ctx, h, { keystore: ks }));
+      // The job's own scope decides, never the request's. A record saved before scopes has none: launch.
+      const scope = scopeOf(job.data.scope);
+      const src = sourceWallet(ks, scope);
+      const started = start(req, job, [src.address, ...job.data.targets.map((t) => t.address)], (h) => runFund(ctx, h, { keystore: ks, scope }));
       res.json({ job: publicJob(started) });
     } catch (e) { next(e); }
   });
@@ -77,14 +84,16 @@ module.exports = function transferRoutes(ctx) {
   r.post('/transfer/sweep', requireApiKey, async (req, res, next) => {
     try {
       const ks = keystoreFor(req.user.id);
+      const scope = scopeOf(req.body && req.body.scope);
       const { walletIds, token, quote } = req.body || {};
       if (!Array.isArray(walletIds) || !walletIds.length) throw badRequest('no wallets');
-      // Bundle wallets only: the dev wallet is the destination and is never swept.
-      const bundle = new Map(ks.bundleWallets().map((w) => [w.id, w]));
+      // The scope's target wallets only: its source is the destination and is never swept.
+      sourceWallet(ks, scope); // a missing source is a 404 before anything is planned
+      const owned = new Map(targetWallets(ks, scope).map((w) => [w.id, w]));
       const seen = new Set();
       const wallets = walletIds.map((id) => {
-        const w = bundle.get(id);
-        if (!w) throw badRequest(`${id} is not one of your bundle wallets`);
+        const w = owned.get(id);
+        if (!w) throw badRequest(`${id} is not one of your ${targetName(scope)} wallets`);
         if (seen.has(w.id)) throw badRequest(`${w.label || w.address} is listed twice`);
         seen.add(w.id);
         return w;
@@ -99,9 +108,9 @@ module.exports = function transferRoutes(ctx) {
       const accounts = wallets.map((w) => w.address);
       await assertSendsOpen(ctx);
       await assertNoPendingSends(ctx, req.user.id, accounts);
-      const job = ctx.jobs.create(req.user.id, 'sweep', { walletIds: wallets.map((w) => w.id), tokens, dryRun: Boolean(ctx.config.dryRun) });
+      const job = ctx.jobs.create(req.user.id, 'sweep', { scope: scope.name, walletIds: wallets.map((w) => w.id), tokens, dryRun: Boolean(ctx.config.dryRun) });
       assertSameMode(ctx, job);
-      const started = start(req, job, accounts, (h) => runSweep(ctx, h, { keystore: ks }));
+      const started = start(req, job, accounts, (h) => runSweep(ctx, h, { keystore: ks, scope }));
       res.json({ job: publicJob(started) });
     } catch (err) { next(err); }
   });
@@ -114,21 +123,24 @@ module.exports = function transferRoutes(ctx) {
       assertSameMode(ctx, job);
       await assertSendsOpen(ctx);
       const ks = keystoreFor(req.user.id);
-      const byId = new Map(ks.bundleWallets().map((w) => [w.id, w.address]));
+      const scope = scopeOf(job.data.scope);
+      sourceWallet(ks, scope);
+      const byId = new Map(targetWallets(ks, scope).map((w) => [w.id, w.address]));
       const accounts = job.data.walletIds.map((id) => byId.get(id)).filter(Boolean);
-      const started = start(req, job, accounts, (h) => runSweep(ctx, h, { keystore: ks }));
+      const started = start(req, job, accounts, (h) => runSweep(ctx, h, { keystore: ks, scope }));
       res.json({ job: publicJob(started) });
     } catch (e) { next(e); }
   });
 
   r.get('/transfer/budget', (req, res, next) => {
     try {
-      const dev = keystoreFor(req.user.id).devWallet().address.toLowerCase();
+      const scope = scopeOf(req.query && req.query.scope);
+      const src = sourceWallet(keystoreFor(req.user.id), scope).address.toLowerCase();
       const since = ctx.now() - DAY_MS;
       let used = 0;
       for (const job of ctx.jobs.list(req.user.id, { limit: Infinity })) {
         for (const s of Object.values(job.steps || {})) {
-          if (s.status === 'mined' && s.minedAt >= since && (s.kind === 'transfer' || s.kind === 'approval') && String(s.from).toLowerCase() === dev) used += 1;
+          if (s.status === 'mined' && s.minedAt >= since && (s.kind === 'transfer' || s.kind === 'approval') && String(s.from).toLowerCase() === src) used += 1;
         }
       }
       res.json({ used, limit: 600 });

@@ -161,3 +161,38 @@ test('resume in topup mode: a dropped step is not re-planned from the balance ei
   await runFund(ctx, handle, { keystore });
   assert.equal(sends.length, 0);
 });
+
+// ---- scopes: the transfer scope signs from its SOURCE wallet and never approves ----
+const { SCOPES } = require('../wallets/scopes');
+keys.src = new Wallet(`0x${'44'.repeat(32)}`);
+const SRC = keys.src.address;
+const scopedKeystore = (keystore) => ({
+  ...keystore,
+  walletWithRole: (role) => (role === 'source' ? { id: 'src', address: SRC } : role === 'dev' ? { id: 'dev', address: DEV } : null),
+});
+
+test('transfer scope: every transfer is signed by the source wallet, not the dev wallet', async () => {
+  const { ctx, sends, handle, keystore } = fundSetup({ quote: QUOTE, approveQuote: false, targets: [t('w1', '0.05', '100'), t('w2', '0.10')] });
+  await runFund(ctx, handle, { keystore: scopedKeystore(keystore), scope: SCOPES.transfer });
+  assert.deepEqual(sends.map((s) => [s.from, s.tx.to]), [[SRC, W1], [SRC, QUOTE], [SRC, W2]]);
+  assert.ok(sends.every((s) => s.from === SRC));
+});
+
+test('transfer scope: even a job record with approveQuote true (hand-edited) sends no approval', async () => {
+  const { ctx, sends, handle, keystore, job } = fundSetup({ quote: QUOTE, approveQuote: true, targets: [t('w1', '0.05', '100')] });
+  await runFund(ctx, handle, { keystore: scopedKeystore(keystore), scope: SCOPES.transfer });
+  assert.deepEqual(sends.map((s) => [s.from, s.kind]), [[SRC, 'transfer'], [SRC, 'transfer']]);
+  assert.equal(Object.keys(job.steps).some((k) => k.startsWith('approveQuote')), false);
+});
+
+test('launch scope passed explicitly behaves as the default: signs from dev and approves', async () => {
+  const { ctx, sends, handle, keystore } = fundSetup({ quote: QUOTE, targets: [t('w1', '0.05', '100')] });
+  await runFund(ctx, handle, { keystore: scopedKeystore(keystore), scope: SCOPES.launch });
+  assert.deepEqual(sends.map((s) => [s.from, s.kind]), [[DEV, 'transfer'], [DEV, 'transfer'], [W1, 'approval']]);
+});
+
+test('transfer scope with no source wallet throws a 404 and signs nothing', async () => {
+  const { ctx, sends, handle, keystore } = fundSetup({ targets: [t('w1', '0.05')] });
+  await assert.rejects(runFund(ctx, handle, { keystore: { ...keystore, walletWithRole: () => null }, scope: SCOPES.transfer }), (e) => e.status === 404 && /no source wallet/.test(e.message));
+  assert.equal(sends.length, 0);
+});

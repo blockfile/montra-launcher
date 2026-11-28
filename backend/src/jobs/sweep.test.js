@@ -146,3 +146,32 @@ test('resume: a dropped step is never signed again', async () => {
   await runSweep(ctx, handle, { keystore });
   assert.equal(sends.length, 0);
 });
+
+// ---- scopes: the transfer scope sweeps back to its SOURCE wallet ----
+const { SCOPES } = require('../wallets/scopes');
+keys.src = new Wallet(`0x${'44'.repeat(32)}`);
+const SRC = keys.src.address;
+const scopedKeystore = (keystore) => ({
+  ...keystore,
+  walletWithRole: (role) => (role === 'source' ? { id: 'src', address: SRC } : role === 'dev' ? { id: 'dev', address: DEV } : null),
+});
+
+test('transfer scope: tokens and HYPE go to the source wallet, never the dev wallet', async () => {
+  const { ctx, sends, handle, keystore } = setup({ hypeBal: { [W1]: 10n ** 18n }, tokBal: { [TOK_A]: { [W1]: 5n } } });
+  await runSweep(ctx, handle, { keystore: scopedKeystore(keystore), scope: SCOPES.transfer });
+  assert.deepEqual(sends.map((s) => [s.from, s.tx.to]), [[W1, TOK_A], [W1, SRC]]);
+  assert.equal(ERC20.parseTransaction({ data: sends[0].tx.data }).args[0], SRC);
+  assert.ok(sends.every((s) => s.tx.to !== DEV));
+});
+
+test('launch scope passed explicitly sweeps to the dev wallet', async () => {
+  const { ctx, sends, handle, keystore } = setup({ tokens: [], hypeBal: { [W1]: 10n ** 18n } });
+  await runSweep(ctx, handle, { keystore: scopedKeystore(keystore), scope: SCOPES.launch });
+  assert.deepEqual(sends.map((s) => s.tx.to), [DEV]);
+});
+
+test('transfer scope with no source wallet throws a 404 and sweeps nothing', async () => {
+  const { ctx, sends, handle, keystore } = setup({ hypeBal: { [W1]: 10n ** 18n } });
+  await assert.rejects(runSweep(ctx, handle, { keystore: { ...keystore, walletWithRole: () => null }, scope: SCOPES.transfer }), (e) => e.status === 404);
+  assert.equal(sends.length, 0);
+});

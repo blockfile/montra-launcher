@@ -1,0 +1,317 @@
+'use strict';
+// The money path in one scope: a transfer-scope fund signs from the SOURCE wallet and pays only
+// destination wallets; a transfer-scope sweep pulls destination wallets back to the SOURCE; the
+// runner lock and the pending-send guard cover the source, not the dev wallet; the daily budget
+// counts the scope's source. A job saved before scopes existed has no data.scope and is a launch job.
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+
+const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'montra-transfer-scope-'));
+// Before config.js is first required: it reads process.env at load time.
+process.env.KEYSTORE_PATH = path.join(dir, 'wallets.keystore.json');
+process.env.HISTORY_PATH = path.join(dir, 'history.json');
+process.env.USERS_PATH = path.join(dir, 'users.json');
+process.env.DATA_DIR = dir;
+process.env.KEYSTORE_PASSPHRASE = 'test passphrase for transfer scope';
+process.env.API_KEY = 'k';
+process.env.ADMIN_USERS = '';
+
+const { getAddress } = require('ethers');
+const { keystoreFor } = require('../wallets/keystore');
+const { createJobStore } = require('../jobs/store');
+const { createRunner } = require('../jobs/runner');
+const { ERC20 } = require('../montra/abi');
+const { fakeRpc } = require('../../test/helpers/fakeRpc');
+const { ethCallHandler } = require('../../test/helpers/ethCall');
+const { withServer } = require('../../test/helpers/server');
+
+const H = { 'content-type': 'application/json', 'x-api-key': 'k' };
+const post = (base, p, body) => fetch(`${base}${p}`, { method: 'POST', headers: H, body: JSON.stringify(body) });
+const until = async (fn) => { for (let i = 0; i < 100; i += 1) { if (await fn()) return; await new Promise((r) => setTimeout(r, 10)); } throw new Error('timed out'); };
+const NOW = 1_000_000_000_000;
+const HYPE0 = '0x0000000000000000000000000000000000000000';
+const QUOTE = '0x00000000000000000000000000000000000000c2';
+const OPEN = { ok: true, sends: { enabled: true, reason: null, retryAfter: null }, route: 'direct', reason: null };
+
+// All four roles at once, fresh for every test.
+function seed({ source = true, dev = true } = {}) {
+  const ks = keystoreFor('default');
+  for (const w of ks.list()) ks.remove(w.id);
+  if (dev) ks.generate(1, { role: 'dev' });
+  ks.generate(2, { role: 'bundle' });
+  if (source) ks.generate(1, { role: 'source' });
+  ks.generate(2, { role: 'dest' });
+  const one = (role) => ks.walletsWithRole(role)[0];
+  return {
+    ks,
+    DEV: dev ? one('dev') : null,
+    SRC: source ? one('source') : null,
+    B: ks.walletsWithRole('bundle'),
+    D: ks.walletsWithRole('dest'),
+  };
+}
+
+function makeCtx({ count = 0 } = {}) {
+  const jobs = createJobStore({ dir: fs.mkdtempSync(path.join(dir, 'jobs-')), now: () => NOW });
+  const inner = createRunner({ store: jobs, now: () => NOW });
+  const sends = [];
+  const starts = [];
+  return {
+    sends,
+    starts,
+    config: { dryRun: true, chainId: 99901, apiKey: 'k', maxWallets: 25 },
+    now: () => NOW,
+    rpcHealth: async () => OPEN,
+    jobs,
+    // The accounts the runner is asked to lock, as given, in order.
+    runner: { ...inner, start: (o) => { starts.push(o.accounts.map((a) => getAddress(a))); return inner.start(o); } },
+    montra: { addresses: async () => ({ router: '0x00000000000000000000000000000000000000d1' }) },
+    read: fakeRpc({
+      eth_getBalance: () => '0xde0b6b3a7640000',
+      eth_estimateGas: () => '0x186a0',
+      eth_getBlockByNumber: () => ({ number: '0x10', timestamp: '0x5f5e100', baseFeePerGas: '0x5' }),
+      eth_getTransactionReceipt: () => null,
+      eth_getTransactionByHash: () => null,
+      eth_getTransactionCount: () => `0x${count.toString(16)}`,
+      eth_call: ethCallHandler({ [QUOTE]: { iface: ERC20, fns: {
+        decimals: () => [6],
+        balanceOf: () => [5n],
+        allowance: () => [0n],
+      } } }),
+    }),
+    sender: {
+      send: async (o) => {
+        const tx = typeof o.tx === 'function' ? o.tx({ maxFeePerGas: 10n }) : o.tx;
+        sends.push({ from: o.wallet.address, to: tx.to, kind: o.kind });
+        await o.persist({ status: 'mined', hash: `0x${sends.length}`, nonce: sends.length, raw: '0xSECRETRAW', receipt: { blockNumber: '0x1', gasUsed: '0x5208' } });
+        return { hash: `0x${sends.length}` };
+      },
+      resend: async () => ({}),
+    },
+  };
+}
+
+const failedJob = (ctx, type, data) => {
+  const job = ctx.jobs.create('default', type, { dryRun: true, ...data });
+  ctx.jobs.update('default', job.id, (j) => { j.status = 'failed'; });
+  return job;
+};
+
+test('transfer fund: job.data.scope is transfer, every step is signed by the SOURCE and pays a dest wallet', async () => {
+  const { SRC, DEV, D } = seed();
+  const ctx = makeCtx();
+  await withServer(ctx, async (base) => {
+    const r = await post(base, '/api/transfer/fund', { scope: 'transfer', targets: [{ walletId: D[0].id, hype: '0.05' }, { walletId: D[1].id, hype: '0.1' }] });
+    assert.equal(r.status, 200);
+    const { job } = await r.json();
+    assert.equal(job.data.scope, 'transfer');
+    await until(() => ctx.jobs.get('default', job.id).status === 'done');
+    assert.deepEqual(ctx.sends.map((s) => [s.from, s.to]), [[SRC.address, D[0].address], [SRC.address, D[1].address]]);
+    for (const s of Object.values(ctx.jobs.get('default', job.id).steps)) {
+      assert.equal(s.from, SRC.address);
+      assert.notEqual(s.from, DEV.address);
+    }
+    assert.deepEqual(ctx.starts, [[SRC.address, D[0].address, D[1].address]]);
+  });
+});
+
+test('a launch fund (no scope in the body) still signs from the dev wallet and stores scope launch', async () => {
+  const { DEV, B } = seed();
+  const ctx = makeCtx();
+  await withServer(ctx, async (base) => {
+    const { job } = await (await post(base, '/api/transfer/fund', { targets: [{ walletId: B[0].id, hype: '0.05' }] })).json();
+    assert.equal(job.data.scope, 'launch');
+    await until(() => ctx.jobs.get('default', job.id).status === 'done');
+    assert.deepEqual(ctx.sends.map((s) => [s.from, s.to]), [[DEV.address, B[0].address]]);
+    assert.deepEqual(ctx.starts, [[DEV.address, B[0].address]]);
+  });
+});
+
+test('each scope refuses the other scope wallets with a 400 naming the wallet id', async () => {
+  const { B, D } = seed();
+  await withServer(makeCtx(), async (base) => {
+    let r = await post(base, '/api/transfer/fund', { scope: 'transfer', targets: [{ walletId: B[0].id, hype: '1' }] });
+    assert.equal(r.status, 400);
+    let msg = (await r.json()).error;
+    assert.ok(msg.includes(B[0].id), msg);
+    assert.match(msg, /destination wallets/);
+
+    r = await post(base, '/api/transfer/fund', { targets: [{ walletId: D[0].id, hype: '1' }] });
+    assert.equal(r.status, 400);
+    msg = (await r.json()).error;
+    assert.ok(msg.includes(D[0].id), msg);
+    assert.match(msg, /bundle wallets/);
+
+    r = await post(base, '/api/transfer/fund', { scope: 'nope', targets: [{ walletId: D[0].id, hype: '1' }] });
+    assert.equal(r.status, 400);
+  });
+});
+
+test('transfer fund never approves: an ERC-20 quote with approveQuote true stores false and sends no approval', async () => {
+  const { SRC, D } = seed();
+  const ctx = makeCtx();
+  await withServer(ctx, async (base) => {
+    const r = await post(base, '/api/transfer/fund', { scope: 'transfer', quote: QUOTE, approveQuote: true, targets: [{ walletId: D[0].id, hype: '0.05', quote: '10' }] });
+    assert.equal(r.status, 200);
+    const { job } = await r.json();
+    assert.equal(job.data.approveQuote, false);
+    await until(() => ctx.jobs.get('default', job.id).status === 'done');
+    assert.deepEqual(ctx.sends.map((s) => [s.from, s.kind]), [[SRC.address, 'transfer'], [SRC.address, 'transfer']]);
+    assert.equal(Object.keys(ctx.jobs.get('default', job.id).steps).some((k) => k.startsWith('approveQuote')), false);
+  });
+});
+
+test('launch fund with an ERC-20 quote and approveQuote true still approves, signed by the bundle wallet', async () => {
+  const { DEV, B } = seed();
+  const ctx = makeCtx();
+  await withServer(ctx, async (base) => {
+    const { job } = await (await post(base, '/api/transfer/fund', { quote: QUOTE, approveQuote: true, targets: [{ walletId: B[0].id, hype: '0.05', quote: '10' }] })).json();
+    assert.equal(job.data.approveQuote, true);
+    await until(() => ctx.jobs.get('default', job.id).status === 'done');
+    assert.deepEqual(ctx.sends.map((s) => [s.from, s.kind]), [[DEV.address, 'transfer'], [DEV.address, 'transfer'], [B[0].address, 'approval']]);
+  });
+});
+
+test('transfer sweep: every transfer goes to the SOURCE address; a bundle id is a 400', async () => {
+  const { SRC, DEV, B, D } = seed();
+  const ctx = makeCtx();
+  await withServer(ctx, async (base) => {
+    let r = await post(base, '/api/transfer/sweep', { scope: 'transfer', walletIds: [B[0].id] });
+    assert.equal(r.status, 400);
+    assert.ok((await r.json()).error.includes(B[0].id));
+    r = await post(base, '/api/transfer/sweep', { walletIds: [D[0].id] });
+    assert.equal(r.status, 400);
+
+    r = await post(base, '/api/transfer/sweep', { scope: 'transfer', walletIds: [D[0].id, D[1].id], token: QUOTE });
+    assert.equal(r.status, 200);
+    const { job } = await r.json();
+    assert.equal(job.data.scope, 'transfer');
+    await until(() => ctx.jobs.get('default', job.id).status === 'done');
+    assert.deepEqual(ctx.sends.map((s) => [s.from, s.to]), [
+      [D[0].address, getAddress(QUOTE)], [D[0].address, SRC.address],
+      [D[1].address, getAddress(QUOTE)], [D[1].address, SRC.address],
+    ]);
+    assert.ok(ctx.sends.every((s) => s.to !== DEV.address));
+    // The senders are the dest wallets; those are what the runner locks.
+    assert.deepEqual(ctx.starts, [[D[0].address, D[1].address]]);
+  });
+});
+
+test('resume: a transfer fund job signs from the SOURCE and locks the source, not the dev wallet', async () => {
+  const { SRC, DEV, D } = seed();
+  const ctx = makeCtx();
+  const job = failedJob(ctx, 'fund', { scope: 'transfer', quote: HYPE0, mode: 'exact', approveQuote: false, targets: [{ walletId: D[0].id, address: D[0].address, hypeWei: '1000', quoteWei: '0' }] });
+  await withServer(ctx, async (base) => {
+    assert.equal((await post(base, `/api/transfer/fund/${job.id}/resume`, {})).status, 200);
+    await until(() => ctx.jobs.get('default', job.id).status === 'done');
+    assert.deepEqual(ctx.sends.map((s) => [s.from, s.to]), [[SRC.address, D[0].address]]);
+    assert.deepEqual(ctx.starts, [[SRC.address, D[0].address]]);
+    assert.ok(!ctx.starts[0].includes(DEV.address));
+  });
+});
+
+test('resume: a fund job saved with NO data.scope is a launch job and signs from the DEV wallet', async () => {
+  const { SRC, DEV, B } = seed();
+  const ctx = makeCtx();
+  const job = failedJob(ctx, 'fund', { quote: HYPE0, mode: 'exact', approveQuote: false, targets: [{ walletId: B[0].id, address: B[0].address, hypeWei: '1000', quoteWei: '0' }] });
+  assert.equal(job.data.scope, undefined);
+  await withServer(ctx, async (base) => {
+    // The request names a scope; the job's own (missing = launch) wins.
+    assert.equal((await post(base, `/api/transfer/fund/${job.id}/resume`, { scope: 'transfer' })).status, 200);
+    await until(() => ctx.jobs.get('default', job.id).status === 'done');
+    assert.deepEqual(ctx.sends.map((s) => [s.from, s.to]), [[DEV.address, B[0].address]]);
+    assert.deepEqual(ctx.starts, [[DEV.address, B[0].address]]);
+    assert.ok(ctx.sends.every((s) => s.from !== SRC.address));
+  });
+});
+
+test('resume: sweep jobs sweep to the scope source and lock the swept wallets; a scopeless one sweeps to dev', async () => {
+  const { SRC, DEV, B, D } = seed();
+  const ctx = makeCtx();
+  const t = failedJob(ctx, 'sweep', { scope: 'transfer', walletIds: [D[0].id], tokens: [] });
+  const l = failedJob(ctx, 'sweep', { walletIds: [B[0].id], tokens: [] });
+  assert.equal(l.data.scope, undefined);
+  await withServer(ctx, async (base) => {
+    assert.equal((await post(base, `/api/transfer/sweep/${t.id}/resume`, {})).status, 200);
+    await until(() => ctx.jobs.get('default', t.id).status === 'done');
+    assert.equal((await post(base, `/api/transfer/sweep/${l.id}/resume`, {})).status, 200);
+    await until(() => ctx.jobs.get('default', l.id).status === 'done');
+    assert.deepEqual(ctx.sends.map((s) => [s.from, s.to]), [[D[0].address, SRC.address], [B[0].address, DEV.address]]);
+    assert.deepEqual(ctx.starts, [[D[0].address], [B[0].address]]);
+  });
+});
+
+test('the pending-send guard watches the scope source: an earlier unconfirmed send from the source blocks a transfer fund, one from dev does not', async () => {
+  const { SRC, DEV, D } = seed();
+  const earlier = (ctx, from) => {
+    const old = ctx.jobs.create('default', 'fund', { quote: HYPE0, mode: 'topup', targets: [], dryRun: true });
+    ctx.jobs.update('default', old.id, (j) => { j.status = 'failed'; j.steps = { 'hype:x': { status: 'sent', raw: '0xOLD', hash: '0xold', nonce: 5, kind: 'transfer', from } }; });
+  };
+  const body = { scope: 'transfer', mode: 'topup', targets: [{ walletId: D[0].id, hype: '0.05' }] };
+
+  const blocked = makeCtx({ count: 5 });
+  earlier(blocked, SRC.address);
+  await withServer(blocked, async (base) => {
+    const r = await post(base, '/api/transfer/fund', body);
+    assert.equal(r.status, 409);
+    assert.match((await r.json()).error, /may still land or has not been recorded/);
+    assert.equal(blocked.sends.length, 0);
+  });
+
+  const free = makeCtx({ count: 5 });
+  earlier(free, DEV.address);
+  await withServer(free, async (base) => {
+    assert.equal((await post(base, '/api/transfer/fund', body)).status, 200);
+  });
+});
+
+test('budget: a transfer scope counts only the source; the default counts only dev', async () => {
+  const { SRC, DEV, D } = seed();
+  const ctx = makeCtx();
+  const job = ctx.jobs.create('default', 'fund', {});
+  const H1 = 60 * 60 * 1000;
+  ctx.jobs.update('default', job.id, (j) => {
+    j.steps = {
+      a: { status: 'mined', kind: 'transfer', from: SRC.address, minedAt: NOW - H1 },
+      b: { status: 'mined', kind: 'approval', from: SRC.address.toLowerCase(), minedAt: NOW - 2 * H1 },
+      c: { status: 'mined', kind: 'transfer', from: SRC.address, minedAt: NOW - 25 * H1 }, // too old
+      d: { status: 'mined', kind: 'transfer', from: DEV.address, minedAt: NOW - H1 },
+      e: { status: 'mined', kind: 'transfer', from: D[0].address, minedAt: NOW - H1 },
+      f: { status: 'sent', kind: 'transfer', from: SRC.address, minedAt: NOW - H1 },
+    };
+  });
+  await withServer(ctx, async (base) => {
+    assert.deepEqual(await (await fetch(`${base}/api/transfer/budget?scope=transfer`)).json(), { used: 2, limit: 600 });
+    assert.deepEqual(await (await fetch(`${base}/api/transfer/budget`)).json(), { used: 1, limit: 600 });
+    assert.equal((await fetch(`${base}/api/transfer/budget?scope=nope`)).status, 400);
+  });
+});
+
+test('budget with no source wallet is a 404 "no source wallet yet"; with no dev wallet and no scope, 404 "no dev wallet yet"', async () => {
+  seed({ source: false });
+  await withServer(makeCtx(), async (base) => {
+    const r = await fetch(`${base}/api/transfer/budget?scope=transfer`);
+    assert.equal(r.status, 404);
+    assert.match((await r.json()).error, /no source wallet yet/);
+  });
+  seed({ dev: false });
+  await withServer(makeCtx(), async (base) => {
+    const r = await fetch(`${base}/api/transfer/budget`);
+    assert.equal(r.status, 404);
+    assert.match((await r.json()).error, /no dev wallet yet/);
+  });
+});
+
+test('a transfer fund with no source wallet is a 404 and creates no job', async () => {
+  const { D } = seed({ source: false });
+  const ctx = makeCtx();
+  await withServer(ctx, async (base) => {
+    const r = await post(base, '/api/transfer/fund', { scope: 'transfer', targets: [{ walletId: D[0].id, hype: '1' }] });
+    assert.equal(r.status, 404);
+    assert.match((await r.json()).error, /no source wallet yet/);
+    assert.equal(ctx.jobs.list('default').length, 0);
+  });
+});
