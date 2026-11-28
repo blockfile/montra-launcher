@@ -6,6 +6,7 @@ import * as api from '../api.js';
 import { HYPE } from '../App.jsx';
 import DevWalletPanel from '../components/DevWalletPanel.jsx';
 import WalletsPanel from '../components/WalletsPanel.jsx';
+import BalancesPanel from '../components/BalancesPanel.jsx';
 import FundPanel from '../components/FundPanel.jsx';
 import LaunchForm from '../components/LaunchForm.jsx';
 import LaunchResult from '../components/LaunchResult.jsx';
@@ -162,6 +163,10 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
             ? 'HYPE is the gas token and the default quote'
             : `${quote.symbol} is an ERC-20 quote: funding sends HYPE for gas and ${quote.symbol} for the buy`}
         </span>
+      </div>
+
+      <div hidden={view !== 'transfer'}>
+        <BalancesPanel dev={dev} wallets={wallets} quote={quote} explorer={explorer} reload={reload} />
       </div>
 
       <div hidden={!show('dev')}>
