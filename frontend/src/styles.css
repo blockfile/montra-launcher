@@ -75,13 +75,13 @@
  *
  *   SIX type steps  --t-micro / --t-small / --t-base / --t-mid / --t-fig /
  *                   --t-hero, all on the 20px line. Used as
- *                   `font: var(--t-base) var(--mono)` — the shorthand carries
+ *                   `font: var(--t-base) var(--ui)` — the shorthand carries
  *                   weight/size/line-height and the caller adds the family, so
  *                   the family stays a semantic choice rather than a side
  *                   effect. Weights collapse to 400 / 500 / 700.
  *   THREE trackings --ls-caps (.12em, micro caps) / --ls-wide (.04em, small) /
  *                   --ls-body (.01em, everything else). Figures take NO negative
- *                   tracking: the body face is monospaced and the cell grid is a
+ *                   tracking: figures are monospaced and the cell grid is a
  *                   computed fact, so tightening a figure would break the one
  *                   claim this design can actually prove.
  *   ONE 4px scale   --s1 … --s10, with --lh 20px as the baseline, --pad the pane
@@ -99,13 +99,13 @@
  *
  * ── TYPEFACE IS ITSELF A RULE ────────────────────────────────────────────────
  *
- * JetBrains Mono for anything a machine produced; Inter for anything a human
- * wrote. Mono is therefore the body voice, and --display resolves to var(--mono)
- * — the token stays so no rule breaks, but there is no third face. The step
- * numerals are still the display type; they simply no longer need a separate
- * family to say so. Inter (--sans) survives for prose and for the sentence in a
- * confirm dialog that states the irreversible act — a misread there costs money,
- * so that one keeps the human voice.
+ * Inter (--ui) for anything a person reads as language: headings, labels,
+ * buttons, hints, prose, table headers. JetBrains Mono (--data) for anything a
+ * machine produced and a person compares character by character: addresses,
+ * hashes, amounts, counts, ids, gas, chip values. Monospace in a column of
+ * figures is what makes the digits line up; in a sentence it is noise.
+ * --sans/--mono/--display survive only as aliases in :root. Rules at --t-mid
+ * and above set in --ui take --ls-tight; --data keeps its tracking.
  *
  * ── HAIRLINES, BECAUSE THE PANE IS NOW ONLY ITS RULE ─────────────────────────
  *
@@ -334,7 +334,7 @@
   /* ── TYPE SCALE ────────────────────────────────────────────────────────────
      Six steps replacing fourteen literals, each with its own line height. Each token is
      a `font` shorthand MINUS the family, so the caller writes
-     `font: var(--t-base) var(--mono)` and the family stays a semantic decision
+     `font: var(--t-base) var(--ui)` and the family stays a semantic decision
      rather than something the scale imposes. Weights are 400 / 500 / 600 only.
 
        --t-micro  th, tags, chips, eyebrows, statusbar — with --ls-caps and
@@ -593,7 +593,7 @@ body {
   margin: 0;
   background: var(--void);
   color: var(--ink);
-  font: var(--t-base) var(--mono);
+  font: var(--t-base) var(--ui);
   letter-spacing: var(--ls-body);
   -webkit-font-smoothing: antialiased;
 }
@@ -630,8 +630,8 @@ select {
 }
 
 .mark {
-  font: var(--t-mid) var(--display);
-  letter-spacing: var(--ls-body);
+  font: var(--t-mid) var(--ui);
+  letter-spacing: var(--ls-tight);
   margin: 0;
   white-space: nowrap;
 }
@@ -643,7 +643,7 @@ select {
 .readout {
   display: flex;
   gap: var(--s4);
-  font: var(--t-small) var(--mono);
+  font: var(--t-small) var(--ui);
   color: var(--dimmer);
   letter-spacing: var(--ls-wide);
   overflow: hidden;
@@ -652,13 +652,14 @@ select {
   white-space: nowrap;
 }
 .readout b {
+  font-family: var(--data);
   color: var(--dim);
   font-weight: 400;
 }
 
 .mode {
   margin-left: auto;
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   padding: var(--s1) var(--s2);
@@ -764,7 +765,7 @@ section {
    this console has always used, rather than from the UA's 1.5em serif. */
 h2 {
   margin: 0;
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   color: var(--dim);
@@ -822,7 +823,7 @@ section > h2 > button.link {
 
 .lede {
   /* A sentence a human wrote, so it takes the human voice. */
-  font: var(--t-base) var(--sans);
+  font: var(--t-base) var(--ui);
   letter-spacing: 0;
   color: var(--dim);
   margin: 0 0 var(--s5);
@@ -858,7 +859,7 @@ section > h2 > button.link {
 .ctl-label {
   flex: none;
   width: 74px;
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   color: var(--dimmer);
@@ -887,7 +888,7 @@ label {
   display: flex;
   flex-direction: column;
   gap: var(--s1);
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   color: var(--dim);
@@ -917,7 +918,7 @@ label:where(:has(> input[type='checkbox'], > input[type='radio'])) {
 /* Anything explicitly marked as machine output. Named in V4PlanPanel and
    styled nowhere until now. */
 .mono {
-  font-family: var(--mono);
+  font-family: var(--data);
   font-variant-numeric: tabular-nums;
 }
 
@@ -943,7 +944,7 @@ textarea {
      every button in the console draws, so a row of mixed controls sits on one
      line rather than on three heights. */
   padding: 6px var(--s2);
-  font: var(--t-base) var(--mono);
+  font: var(--t-base) var(--ui);
   letter-spacing: var(--ls-body);
 }
 /* The one control that cannot arrive at --control-h by arithmetic. Chrome hands
@@ -1012,9 +1013,21 @@ input[type='number'] {
   max-width: 150px;
 }
 textarea {
-  font: var(--t-base) var(--mono);
+  font: var(--t-base) var(--ui);
   resize: vertical;
   width: 100%;
+}
+
+/* Controls whose content is a machine value take the data face; every other
+   field (name, symbol, description, URL) stays in the UI face set above. */
+input[inputmode='decimal'],
+input[inputmode='numeric'],
+input[type='number'],
+input[placeholder^='0x'],
+.key-field,
+textarea[placeholder*='private key'],
+.modal-type input {
+  font-family: var(--data);
 }
 
 /* ── THE AMPLITUDE LADDER ─────────────────────────────────────────────────
@@ -1061,7 +1074,7 @@ button {
   /* A button label is a sentence a human wrote ("return everything to the dev
      wallet"), so it keeps the human voice — and mono at this size is ~8% wider
      per character, which is width these labels do not have to give. */
-  font: var(--t-base) var(--sans);
+  font: var(--t-base) var(--ui);
   font-weight: 600;
   letter-spacing: var(--ls-body);
   padding: 6px var(--s3);
@@ -1281,7 +1294,7 @@ button.spend[disabled]:disabled {
   background: var(--panel-2);
 }
 .distribute-title {
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   color: var(--amber);
@@ -1327,7 +1340,7 @@ button.spend[disabled]:disabled {
    read-only tool, and the law gives grey to everything that is not a state. */
 .convert-eyebrow {
   flex-basis: 100%;
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   color: var(--dim);
@@ -1386,7 +1399,7 @@ button.spend[disabled]:disabled {
   margin-bottom: var(--s1);
 }
 .from-balance-skips code {
-  font: var(--t-base) var(--mono);
+  font: var(--t-base) var(--data);
   color: var(--ink);
 }
 
@@ -1410,7 +1423,7 @@ button.spend[disabled]:disabled {
   background: var(--panel-2);
 }
 .pair-fund-title {
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   color: var(--ink);
@@ -1504,7 +1517,7 @@ button.spend[disabled]:disabled {
 }
 .toast-tag {
   flex: none;
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
 }
@@ -1518,7 +1531,7 @@ button.spend[disabled]:disabled {
   color: var(--amber);
 }
 .toast-msg {
-  font: var(--t-base) var(--mono);
+  font: var(--t-base) var(--ui);
   color: var(--ink);
   /* A copy confirmation restates the whole 42-character address, which is one
      unbreakable token wider than this rail. Let it break rather than let it
@@ -1544,7 +1557,7 @@ button.spend[disabled]:disabled {
 }
 
 .hint {
-  font: var(--t-small) var(--mono);
+  font: var(--t-small) var(--ui);
   color: var(--dimmer);
   letter-spacing: var(--ls-wide);
   text-transform: none;
@@ -1607,7 +1620,7 @@ section > h2 .chip {
   border-radius: var(--radius);
   background: var(--tint-grey);
   color: var(--dimmer);
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   white-space: nowrap;
@@ -1692,7 +1705,7 @@ section > h2 .chip svg {
   border: 1px solid var(--rule);
   background: var(--panel-2);
   color: var(--dimmer);
-  font: 500 var(--fs-base) / 1 var(--mono);
+  font: 500 var(--fs-base) / 1 var(--data);
   font-variant-numeric: tabular-nums;
   /* The motion budget's own tokens, not a literal: a machine cursor jumps
      decisively and does not overshoot, so every duration in the console comes
@@ -1792,7 +1805,7 @@ section > h2 .chip svg {
 }
 .station-text strong {
   display: block;
-  font: 500 var(--fs-base) / var(--lh) var(--sans);
+  font: 500 var(--fs-base) / var(--lh) var(--ui);
   color: var(--dim);
 }
 .station.is-done .station-text strong,
@@ -1805,7 +1818,7 @@ section > h2 .chip svg {
 .station-text span {
   display: block;
   margin-top: var(--s1);
-  font: var(--t-small) var(--mono);
+  font: var(--t-small) var(--ui);
   letter-spacing: var(--ls-wide);
   color: var(--dim);
   overflow-wrap: anywhere;
@@ -1848,7 +1861,7 @@ section > h2 .chip svg {
   margin: var(--s2) 0 0;
   padding-left: var(--s3);
   border-left: 3px solid var(--amber);
-  font: var(--t-base) var(--mono);
+  font: var(--t-base) var(--ui);
   color: var(--amber);
 }
 
@@ -2009,9 +2022,9 @@ section > h2 .chip svg {
    which is the alignment the whole spine is drawn to. */
 .stage-t {
   color: var(--ink);
-  font: var(--t-fig) var(--display);
+  font: var(--t-fig) var(--ui);
   font-weight: 500;
-  letter-spacing: 0;
+  letter-spacing: var(--ls-tight);
   text-transform: none;
   margin-bottom: var(--s2);
 }
@@ -2112,7 +2125,7 @@ section > h2 .chip.is-done {
    sequence is not going to be stopped by a caption. */
 .stage-wait {
   margin: 0 0 var(--s3);
-  font: var(--t-small) var(--mono);
+  font: var(--t-small) var(--ui);
   letter-spacing: var(--ls-wide);
   color: var(--dimmer);
 }
@@ -2129,7 +2142,7 @@ section > h2 .chip.is-done {
      centred between the two things it separates, and neither number on the
      scale. */
   margin: 0;
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   color: var(--dimmer);
@@ -2159,7 +2172,7 @@ section > h2 .chip.is-done {
    amber objects and not one of them was a control, let alone the step's spend;
    weight and the silkscreen carry the hierarchy on their own. */
 .guide dt {
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   color: var(--ink);
@@ -2167,7 +2180,7 @@ section > h2 .chip.is-done {
 }
 .guide dd {
   margin: 0;
-  font: var(--t-base) var(--sans);
+  font: var(--t-base) var(--ui);
   letter-spacing: 0;
   color: var(--dim);
   max-width: 78ch;
@@ -2179,7 +2192,7 @@ section > h2 .chip.is-done {
 .guide code,
 .modal code,
 .notice code {
-  font: var(--t-small) var(--mono);
+  font: var(--t-small) var(--data);
   color: var(--ink);
   background: var(--panel-2);
   border: 1px solid var(--rule);
@@ -2369,7 +2382,7 @@ pre:hover::-webkit-scrollbar-thumb {
    rows is unreadable. */
 th {
   text-align: left;
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   color: var(--dimmer);
@@ -2424,6 +2437,10 @@ th.num,
 td.num {
   text-align: right;
 }
+/* Header words stay in the UI face; the figure cells take the data face. */
+td.num {
+  font-family: var(--data);
+}
 /* ROW TRACKING IS A POSITION CUE, NOT A WASH. A hovered row has to be findable
    across nine columns, in a table where each row carries its own Fund amount,
    buy mode and buy amount and where those are read across to a supply-share
@@ -2447,7 +2464,7 @@ tr:last-child td {
   border-bottom: none;
 }
 td.addr {
-  font: var(--t-base) var(--mono);
+  font: var(--t-base) var(--data);
   color: var(--dim);
 }
 td.empty {
@@ -2495,7 +2512,7 @@ td input[type='number'] {
      so without it every shortened address wraps to two lines and the row grows
      taller instead of the table growing narrower. */
   white-space: nowrap;
-  font-family: var(--mono);
+  font-family: var(--data);
   font-variant-numeric: tabular-nums;
 }
 /* A link that does not announce itself. In a table of a hundred addresses the
@@ -2617,7 +2634,7 @@ a.addr-text.is-plain:focus-visible {
   align-items: center;
   gap: var(--s1);
   padding: 6px var(--s3);
-  font: var(--t-base) var(--sans);
+  font: var(--t-base) var(--ui);
   font-weight: 600;
   color: var(--ink);
   background: var(--panel-hi);
@@ -2675,7 +2692,7 @@ a.addr-text.is-plain:focus-visible {
    are numbers, read against the numbers above and below them, so they take the
    type scale and the tabular figures and nothing else. */
 .bal {
-  font: var(--t-base) var(--mono);
+  font: var(--t-base) var(--data);
   font-variant-numeric: tabular-nums;
 }
 .bal.zero {
@@ -2702,7 +2719,7 @@ a.addr-text.is-plain:focus-visible {
 .bal .gap {
   display: block;
   margin-top: var(--s1);
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
 }
@@ -2712,7 +2729,7 @@ a.addr-text.is-plain:focus-visible {
    reserved for the one case that is not a number but an outcome — a buy over
    the launch-window cap does not clamp, it reverts. */
 .share {
-  font: var(--t-base) var(--mono);
+  font: var(--t-base) var(--data);
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
@@ -2730,7 +2747,7 @@ a.addr-text.is-plain:focus-visible {
 .share .reverts {
   display: block;
   margin-top: var(--s1);
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
 }
@@ -2767,7 +2784,7 @@ a.addr-text.is-plain:focus-visible {
      its 300px and pushed itself straight through the pane's right edge. The
      300px intent survives on every pane wide enough to honour it. */
   min-width: min(300px, 100%);
-  font: var(--t-base) var(--mono);
+  font: var(--t-base) var(--data);
 }
 
 /* The archive of deleted wallets had a panel here — a link, a count and a table
@@ -2791,7 +2808,7 @@ a.addr-text.is-plain:focus-visible {
   align-items: center;
   gap: var(--s2);
   margin: 0 0 var(--s2);
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   color: var(--dim);
@@ -2836,10 +2853,9 @@ a.addr-text.is-plain:focus-visible {
   gap: var(--s1);
 }
 .notice li {
-  /* Mono, not the prose face: these lists name wallets and transaction hashes
-     as often as they explain anything, and a machine string set in Inter is the
-     one thing the type rule in this file exists to prevent. */
-  font: var(--t-base) var(--mono);
+  /* Sentences, so the UI face. Hashes and addresses inside one arrive in
+     .mono / .addr-text spans and take the data face from those. */
+  font: var(--t-base) var(--ui);
   color: var(--dim);
   /* A 42-character address is one unbreakable token 302px wide, and a notice is
      not a table, so there is no scroller to catch it. Let it break rather than
@@ -2889,7 +2905,7 @@ a.addr-text.is-plain:focus-visible {
    heading around it is already vermilion it keeps that instead, rather than
    overriding a warning with emphasis. */
 .tally {
-  font: var(--t-fig) var(--mono);
+  font: var(--t-fig) var(--data);
   letter-spacing: var(--ls-body);
   color: var(--ink);
   font-variant-numeric: tabular-nums;
@@ -2928,7 +2944,7 @@ a.addr-text.is-plain:focus-visible {
   display: flex;
   align-items: center;
   gap: var(--s2);
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   color: var(--dim);
@@ -2947,7 +2963,7 @@ a.addr-text.is-plain:focus-visible {
 .cost {
   margin-left: auto;
   text-align: right;
-  font: var(--t-small) var(--mono);
+  font: var(--t-small) var(--ui);
   letter-spacing: var(--ls-wide);
   color: var(--dimmer);
   font-variant-numeric: tabular-nums;
@@ -2955,7 +2971,7 @@ a.addr-text.is-plain:focus-visible {
 }
 .cost b {
   display: block;
-  font: var(--t-mid) var(--mono);
+  font: var(--t-mid) var(--data);
   color: var(--ink);
 }
 /* The bundle's share of supply, on its own line above the arm switch — the last
@@ -2972,12 +2988,13 @@ a.addr-text.is-plain:focus-visible {
  * holds just as hard in the arm bar: a count can never out-size the consequence
  * it is a count of. */
 .cost .share-total {
+  font-family: var(--data);
   display: block;
   color: var(--dim);
   font-variant-numeric: tabular-nums;
 }
 .cost .tally {
-  font: var(--t-hero) var(--mono);
+  font: var(--t-hero) var(--data);
   color: var(--ink);
 }
 
@@ -3007,7 +3024,7 @@ a.addr-text.is-plain:focus-visible {
 }
 .stat span {
   display: block;
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   color: var(--dimmer);
@@ -3017,7 +3034,7 @@ a.addr-text.is-plain:focus-visible {
    sits at --t-mid, one step under the --t-fig the pane spends on the number its
    amber button will act on. */
 .stat b {
-  font: var(--t-mid) var(--mono);
+  font: var(--t-mid) var(--data);
   /* A figure is set bold; --t-mid's own 500 is the weight for a heading, which
      is the other thing this step carries. */
   font-weight: 700;
@@ -3027,7 +3044,7 @@ a.addr-text.is-plain:focus-visible {
    total it is measured against is context, so it sits smaller and dimmer beside
    it rather than competing at the same weight. */
 .stat-of {
-  font: var(--t-small) var(--mono);
+  font: var(--t-small) var(--data);
   color: var(--dimmer);
 }
 /* …and it did none of that, because `.stat span` (0,1,1) outranks `.stat-of`
@@ -3042,13 +3059,13 @@ a.addr-text.is-plain:focus-visible {
    .stat span was already painting it --dimmer, which is what .stat-of asks for. */
 .stat b .stat-of {
   display: inline;
-  font: var(--t-small) var(--mono);
+  font: var(--t-small) var(--data);
   text-transform: none;
   letter-spacing: var(--ls-body);
   margin-bottom: 0;
 }
 .stat > .stat-of {
-  font: var(--t-small) var(--mono);
+  font: var(--t-small) var(--ui);
   text-transform: none;
   letter-spacing: var(--ls-body);
   margin-bottom: 0;
@@ -3109,7 +3126,7 @@ pre {
   padding: var(--s3);
   overflow: auto;
   max-height: 420px;
-  font: var(--t-small) var(--mono);
+  font: var(--t-small) var(--data);
   color: var(--dim);
   margin: 0;
   white-space: pre-wrap;
@@ -3121,7 +3138,7 @@ pre {
 .history {
   display: grid;
   gap: var(--s1);
-  font: var(--t-base) var(--mono);
+  font: var(--t-base) var(--ui);
   color: var(--dimmer);
 }
 .history a {
@@ -3141,7 +3158,7 @@ pre {
   display: flex;
   flex-direction: column;
   gap: var(--s1);
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   color: var(--dim);
@@ -3154,7 +3171,7 @@ pre {
      the console stops holding a tick box four different distances from the
      words it belongs to. */
   gap: var(--s2);
-  font: var(--t-small) var(--sans);
+  font: var(--t-small) var(--ui);
   letter-spacing: 0;
   text-transform: none;
   color: var(--dim);
@@ -3292,7 +3309,7 @@ pre {
 }
 .disperse-panel > summary {
   cursor: pointer;
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   color: var(--dim);
@@ -3309,7 +3326,7 @@ pre {
   font-weight: 400;
 }
 .disperser-list td {
-  font-family: var(--mono);
+  font-family: var(--data);
 }
 .disperser-list td:last-child {
   text-align: right;
@@ -3330,7 +3347,7 @@ pre {
   margin-bottom: var(--s3);
 }
 .protocol button {
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   padding: 6px var(--s3);
@@ -3496,13 +3513,13 @@ pre {
 }
 
 /* Overrides the section label: no band, and it is a sentence, not a silkscreen
-   tag. It keeps the HUMAN voice deliberately — this is the line that states the
+   tag. UI face, tight tracking: this is the line that states the
    irreversible act, and a misread here costs money. */
 .modal-title {
   display: block;
   margin: 0 0 var(--s3);
-  font: var(--t-mid) var(--sans);
-  letter-spacing: 0;
+  font: var(--t-mid) var(--ui);
+  letter-spacing: var(--ls-tight);
   text-transform: none;
   color: var(--ink);
 }
@@ -3514,13 +3531,13 @@ pre {
   padding: var(--s2) var(--pad);
   background: var(--vermilion-fill);
   color: var(--on-fill-hot);
-  font: var(--t-mid) var(--sans);
-  letter-spacing: 0;
+  font: var(--t-mid) var(--ui);
+  letter-spacing: var(--ls-tight);
 }
 
 .modal-body p {
   margin: 0 0 var(--s2);
-  font: var(--t-base) var(--sans);
+  font: var(--t-base) var(--ui);
   letter-spacing: 0;
   color: var(--dim);
 }
@@ -3546,7 +3563,7 @@ pre {
   border-radius: var(--radius);
   background: var(--tint-vermilion);
   color: var(--danger);
-  font: var(--t-base) var(--mono);
+  font: var(--t-base) var(--ui);
 }
 /* Styled standalone, not through .modal-facts, so all 137 Fact rows get the
    same two-column row — AND the hairline between them, which is the half that
@@ -3566,7 +3583,7 @@ pre {
   border-top: 1px solid var(--rule);
 }
 .modal-fact span {
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   color: var(--dimmer);
@@ -3575,7 +3592,7 @@ pre {
 /* A fact is a machine's figure, so it is set in the machine's face — and the
    full 42-character address a dialog prints is never anything else. */
 .modal-fact b {
-  font: 700 var(--fs-base) / var(--lh) var(--mono);
+  font: 700 var(--fs-base) / var(--lh) var(--data);
   font-variant-numeric: tabular-nums;
   color: var(--ink);
   text-align: right;
@@ -3588,7 +3605,7 @@ pre {
 
 .modal-question {
   margin: var(--s3) 0 0;
-  font: var(--t-base) var(--sans);
+  font: var(--t-base) var(--ui);
   font-weight: 600;
   letter-spacing: 0;
   color: var(--ink);
@@ -3611,14 +3628,14 @@ pre {
   margin-top: var(--s3);
   /* The word to type is part of the instruction, so the instruction is not
      silkscreened into caps the way other field labels are. */
-  font: var(--t-base) var(--sans);
+  font: var(--t-base) var(--ui);
   letter-spacing: 0;
   text-transform: none;
   color: var(--dim);
 }
 .modal-type input {
   width: 100%;
-  font-family: var(--mono);
+  font-family: var(--data);
   letter-spacing: var(--ls-caps);
 }
 /* A checkbox inside a dialog — named in V4BackupControls and propped up by an
@@ -3629,7 +3646,7 @@ pre {
   align-items: flex-start;
   gap: var(--s2);
   margin-top: var(--s3);
-  font: var(--t-base) var(--sans);
+  font: var(--t-base) var(--ui);
   letter-spacing: 0;
   text-transform: none;
   color: var(--dim);
