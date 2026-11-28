@@ -86,9 +86,10 @@
  *                   claim this design can actually prove.
  *   ONE 4px scale   --s1 … --s10, with --lh 20px as the baseline, --pad the pane
  *                   body inset, --band the pane title bar, --row the table row.
- *   RADIUS 0        --radius and --radius-lg are both 0. The only round thing
- *                   left in the console is the status lamp (--radius-dot) and
- *                   the native checkbox. A terminal does not round its corners.
+ *   FOUR RADII      --radius (10) for panes, cards and notices; --radius-sm (8)
+ *                   for inputs, buttons, tags and small boxes; --radius-pill
+ *                   for chips, step nodes and rails; --radius-lg (12) for the
+ *                   modal. A lamp is a true circle (--radius-dot).
  *
  * THE ONE-FIGURE RULE mirrors one-amber-per-panel: --t-fig may appear at most
  * once per pane AS A FIGURE, and that figure is always the number the pane's
@@ -663,7 +664,7 @@ select {
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   padding: var(--s1) var(--s2);
-  border-radius: var(--radius);
+  border-radius: var(--radius-pill);
   border: 1px solid var(--rule);
   color: var(--dim);
   white-space: nowrap;
@@ -744,7 +745,7 @@ main {
 }
 
 /* ── the pane, as a TUI window ────────────────────────────────────────────
-   Square, one --rule-strong hairline, no gradient and no shadow. With the
+   --radius corners, one --rule-strong hairline, no gradient and no shadow. With the
    gradient and the drop shadow retired the pane IS its border, which is why
    the boundary takes the strong hairline and never --rule: the pane edge is
    what SCOPES "one amber per panel", and an operator who cannot see where a
@@ -756,7 +757,7 @@ section {
   background: var(--panel);
   border: 1px solid var(--rule-strong);
   border-radius: var(--radius);
-  padding: 0 var(--pad) var(--s4);
+  padding: 0 var(--pad) var(--pad);
   box-shadow: var(--shadow-card);
 }
 
@@ -795,13 +796,21 @@ h2 {
    The gradient hairline that used to run off the end of the label is retired —
    the band's own bottom border does that job now. Its `flex: 1` went with it,
    so the two things that used to be parked at the far end (the step's state
-   readout, the guide's show/hide) take `margin-left: auto` instead. */
+   readout, the guide's show/hide) take `margin-left: auto` instead.
+
+   ITS TOP CORNERS ARE THE PANE'S, MINUS THE BORDER. The bleed lands the band
+   exactly on the pane's padding box, whose corners are --radius less the 1px
+   border, so the band takes that radius and stops poking square corners out of
+   the rounded pane. The pane itself is NOT clipped (no overflow) and must never
+   be: .stage-rail paints below the pane on purpose to cross the gap to the next
+   one, and any overflow on a .stage would cut the spine at every pane. */
 section > h2 {
   display: flex;
   align-items: center;
   gap: var(--s2);
   min-height: var(--band);
   margin: 0 calc(var(--pad) * -1) var(--s4);
+  border-radius: calc(var(--radius) - 1px) calc(var(--radius) - 1px) 0 0;
   /* OPTICALLY CENTRED, NOT ARITHMETICALLY. `align-items: center` centres the
      16px LINE BOX in the 30px strip, and a line box is not what the eye reads —
      the caps are. All-caps 10px type puts its cap box high inside its line, so
@@ -939,17 +948,18 @@ textarea {
   background: var(--panel-2);
   color: var(--ink);
   border: 1px solid var(--rule-strong);
-  border-radius: var(--radius);
-  /* 6px + a 20px line + 1px of border each side = a 34px control, the same box
-     every button in the console draws, so a row of mixed controls sits on one
-     line rather than on three heights. */
-  padding: 6px var(--s2);
+  border-radius: var(--radius-sm);
+  /* The padding is whatever --control-h leaves after a --lh line and 1px of
+     border each side (7px at 38/22), the same box every button in the console
+     draws, so a row of mixed controls sits on one line rather than on three
+     heights — and moving the token moves all of them. */
+  padding: calc((var(--control-h) - var(--lh)) / 2 - 1px) var(--s2);
   font: var(--t-base) var(--ui);
   letter-spacing: var(--ls-body);
 }
 /* The one control that cannot arrive at --control-h by arithmetic. Chrome hands
    <select> a 19px content box and ignores line-height on it, so the padding
-   above builds 33px instead of 34 — every dropdown in the console sat 1px short
+   above builds 35px instead of 38 — every dropdown in the console sat short
    of the input and the button beside it, with both its edges half a pixel
    inside theirs and its hairline rendered as a smear. A floor, not a height, so
    a select that ever needs to grow still can. */
@@ -1077,8 +1087,9 @@ button {
   font: var(--t-base) var(--ui);
   font-weight: 600;
   letter-spacing: var(--ls-body);
-  padding: 6px var(--s3);
-  border-radius: var(--radius);
+  /* --control-h, by the same arithmetic as the input rule above. */
+  padding: calc((var(--control-h) - var(--lh)) / 2 - 1px) var(--s3);
+  border-radius: var(--radius-sm);
   background: var(--amber-fill);
   color: var(--on-fill);
   border: 1px solid var(--fill-edge);
@@ -1137,13 +1148,13 @@ button.danger:hover:not(:disabled) {
 /* AN ON-CHAIN SPEND WITH NOTHING BEHIND IT TO CATCH A MIS-CLICK. The most
    dangerous shape in the console that is not already armed, and it is drawn
    that way: a 2px vermilion frame over the vermilion tint. The padding drops
-   1px to absorb the extra border, so this keeps the same 34px box as every
-   other tier and a row of mixed controls stays on one line. */
+   1px to absorb the extra border, so this keeps the same --control-h box as
+   every other tier and a row of mixed controls stays on one line. */
 button.spend {
   background: var(--tint-vermilion);
   color: var(--ink);
   border: 2px solid var(--vermilion);
-  padding: 5px 11px;
+  padding: calc((var(--control-h) - var(--lh)) / 2 - 2px) 11px;
   font-weight: 700;
 }
 button.spend:hover:not(:disabled) {
@@ -1265,16 +1276,17 @@ button.link[disabled]:disabled {
   color: var(--dimmer);
 }
 /* .spend's own comment states the invariant it then broke: "the padding drops
-   1px to absorb the extra border, so this keeps the same 34px box as every other
+   1px to absorb the extra border, so this keeps the same box as every other
    tier". The disabled rule above replaces its 2px border with the inert 1px one
    and the compensating 5px padding stays, so a spend button LOST 2px of height
    and re-centred itself the moment it went inert — and inert is where a spend
    button spends most of its life, since it arms only once its preconditions are
    met. The row it sits in moved on every state change. Give the padding back
    instead of the border: the inert grey hairline is identical to every other
-   disabled tier's, which is the point of that rule, and the box is 34px again. */
+   disabled tier's, which is the point of that rule, and the box is --control-h
+   again. */
 button.spend[disabled]:disabled {
-  padding: 6px var(--s3);
+  padding: calc((var(--control-h) - var(--lh)) / 2 - 1px) var(--s3);
 }
 
 /* The auto-fill tool above the wallet table. A bordered box with an accent
@@ -1596,8 +1608,9 @@ button.spend[disabled]:disabled {
 /* ── ONE TAG GEOMETRY, SIX NAMES ──────────────────────────────────────────
    The console grew six badge vocabularies for one job: a 999px .chip, a 999px
    .role with a dot, a 999px .fund-state, a 3px outlined .tag, and two bare
-   coloured figures. They are one shape now — a square 20px mono-caps cell, the
-   height of one line of the grid — and they differ only in the thing that
+   coloured figures. They are one shape now — a 20px caps pill, each one a
+   status chip (a step's state, a wallet's funding, its role, a log entry's
+   kind) — and they differ only in the thing that
    should have been distinguishing them all along: what they SAY, and which
    semantic colour says it.
 
@@ -1617,7 +1630,7 @@ section > h2 .chip {
   height: var(--s5);
   padding: 0 var(--s2);
   border: 1px solid transparent;
-  border-radius: var(--radius);
+  border-radius: var(--radius-pill);
   background: var(--tint-grey);
   color: var(--dimmer);
   font: var(--t-micro) var(--ui);
@@ -1656,8 +1669,7 @@ section > h2 .chip svg {
   color: var(--dimmer);
 }
 
-/* Role. The dot stays round because it is a lamp, and lamps are the one thing
-   in this console that keep their radius. */
+/* Role. The dot is a true circle because it is a lamp. */
 .role {
   color: var(--dim);
 }
@@ -1701,7 +1713,7 @@ section > h2 .chip svg {
   flex: none;
   width: 30px;
   height: 30px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-pill);
   border: 1px solid var(--rule);
   background: var(--panel-2);
   color: var(--dimmer);
@@ -1747,7 +1759,7 @@ section > h2 .chip svg {
 .node-dot {
   width: 5px;
   height: 5px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-dot);
   background: var(--dimmer);
 }
 
@@ -2196,7 +2208,7 @@ section > h2 .chip.is-done {
   color: var(--ink);
   background: var(--panel-2);
   border: 1px solid var(--rule);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   padding: 1px 5px;
 }
 
@@ -2222,7 +2234,12 @@ table {
    It is the SCROLLER as well as the card because these wrappers hold the table
    directly. The table itself is never blockified: `display: block` on a <table>
    strips its rows and columns out of the accessibility tree, which for nine
-   columns of financial inputs is not a trade worth making. */
+   columns of financial inputs is not a trade worth making.
+
+   Being the scroller is also what rounds the sticky header: a scroll container
+   clips its content to its own rounded padding box, so the flush header cells
+   follow --radius with no extra clip — and adding one (overflow: hidden on an
+   ancestor) would steal the sticky containing block from them. */
 .table-card {
   border: 1px solid var(--rule-strong);
   background: var(--panel-2);
@@ -2358,7 +2375,7 @@ pre::-webkit-scrollbar-track {
 .scroll-y::-webkit-scrollbar-thumb,
 pre::-webkit-scrollbar-thumb {
   background: var(--rule-strong);
-  border-radius: var(--radius);
+  border-radius: var(--radius-pill);
   /* Inset by a transparent border so the thumb reads as a slim bar with air
      around it rather than filling the gutter edge to edge. */
   border: 3px solid transparent;
@@ -2386,7 +2403,7 @@ th {
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   color: var(--dimmer);
-  padding: var(--s2) var(--s3);
+  padding: var(--cell-y) var(--s3);
   background: var(--panel);
   border-bottom: 1px solid var(--rule-strong);
   white-space: nowrap;
@@ -2421,7 +2438,7 @@ th.sortable:hover {
    1.86:1 light) and is still a step under the boundary weight the card and the
    header wear, so the table reads as ruled without reading as boxed. */
 td {
-  padding: var(--s1) var(--s3);
+  padding: var(--cell-y) var(--s3);
   border-bottom: 1px solid var(--rule);
   vertical-align: middle;
 }
@@ -2472,13 +2489,14 @@ td.empty {
   padding: var(--s6) var(--s3);
   text-align: center;
 }
+/* The dense control box: 3px + a 22px line + 2px of border = --control-h-dense. */
 td input,
 td select {
-  padding: 2px var(--s2);
+  padding: 3px var(--s2);
 }
-/* The same 1px shortfall as the full-size control, inside a cell: the buy-mode
-   dropdown measured 25px between two 26px amount fields, so the row's control
-   rail was out at the top and at the bottom. */
+/* The same shortfall as the full-size control, inside a cell: Chrome's 19px
+   select content box builds 27px against the 30px amount fields beside it, so
+   the row's control rail was out at the top and at the bottom. */
 td select,
 th select {
   min-height: var(--control-h-dense);
@@ -2544,7 +2562,7 @@ a.addr-text.is-plain:focus-visible {
   font-size: var(--fs-small);
   background: none;
   border: 1px solid transparent;
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   color: var(--dimmer);
   cursor: pointer;
 }
@@ -2592,7 +2610,7 @@ a.addr-text.is-plain:focus-visible {
   color: var(--dim);
   background: var(--panel-hi);
   border: 1px solid var(--rule-strong);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   cursor: pointer;
   transition:
     color var(--dur) var(--ease),
@@ -2633,13 +2651,13 @@ a.addr-text.is-plain:focus-visible {
   display: inline-flex;
   align-items: center;
   gap: var(--s1);
-  padding: 6px var(--s3);
+  padding: calc((var(--control-h) - var(--lh)) / 2 - 1px) var(--s3);
   font: var(--t-base) var(--ui);
   font-weight: 600;
   color: var(--ink);
   background: var(--panel-hi);
   border: 1px solid var(--rule-strong);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   cursor: pointer;
   transition:
     color var(--dur) var(--ease),
@@ -3004,7 +3022,12 @@ a.addr-text.is-plain:focus-visible {
    minmax(140px, 1fr)` reflowed to 2+2 or 3+1 at laptop widths and orphaned
    Predicted MC onto a row of its own; an instrument reads its figures in one
    line. The 1px gap over a ruled ground is the hairline between cells, so it
-   survives the two-column fallback below without a per-cell border to fix up. */
+   survives the two-column fallback below without a per-cell border to fix up.
+
+   The strip is rounded and its cells are square: a rounded cell left the ruled
+   ground showing in a wedge at every inner corner, four floating tiles again.
+   `overflow: clip` trims the outer cells to the strip's corners, whichever way
+   the grid has reflowed — clip, not hidden, so no scroll container is made. */
 .stats {
   display: grid;
   grid-auto-flow: column;
@@ -3013,12 +3036,12 @@ a.addr-text.is-plain:focus-visible {
   background: var(--rule);
   border: 1px solid var(--rule);
   border-radius: var(--radius);
+  overflow: clip;
   margin-bottom: var(--s3);
 }
 .stat {
   background: var(--panel-2);
   border: 0;
-  border-radius: var(--radius);
   padding: var(--s2) var(--s3);
   min-width: 0;
 }
@@ -3104,7 +3127,7 @@ a.addr-text.is-plain:focus-visible {
   height: var(--s2);
   margin: var(--s1) 0;
   border: 1px solid var(--rule);
-  border-radius: var(--radius);
+  border-radius: var(--radius-pill);
   background-color: var(--panel-2);
   background-image:
     repeating-linear-gradient(
@@ -3197,7 +3220,7 @@ pre {
 .logoThumb {
   width: 46px;
   height: 46px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   object-fit: cover;
   background: var(--rule-soft);
   flex: none;
@@ -3483,10 +3506,14 @@ pre {
    at the top of this file as "the ONE spending action"; a decorative top rule is
    not one. The weight stays — the dialog is a heavier object than the pane
    behind it — and the colour goes back to the boundary hairline. The dialog is
-   already unmistakable without spending the money colour to be found: square,
+   already unmistakable without spending the money colour to be found:
    scrimmed, --rule-strong bordered, and the only thing on screen.
    .modal.is-danger below is the case where band and confirm ARE one statement,
-   and it keeps its vermilion. */
+   and it keeps its vermilion.
+
+   overflow-y: auto makes the dialog its own scroll container, which clips its
+   content to its rounded padding box — so the danger band bled to the top edge
+   below follows the --radius-lg corners with no clip of its own. */
 .modal {
   width: min(560px, 100%);
   max-height: calc(100vh - 48px);
@@ -3494,7 +3521,7 @@ pre {
   background: var(--panel);
   border: 1px solid var(--rule-strong);
   border-top: 4px solid var(--rule-strong);
-  border-radius: var(--radius);
+  border-radius: var(--radius-lg);
   padding: var(--pad);
   box-shadow: var(--shadow-card);
 }

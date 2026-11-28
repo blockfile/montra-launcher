@@ -8,15 +8,15 @@
 
    The frame obeys the same three laws as the panels inside it:
 
-     SQUARE, HAIRLINE, FLAT.  Radius 0, no gradient, no shadow, no glow. Every
-       boundary in here is one rule at one of two weights — --rule-strong where
-       the frame divides itself from the work (sidebar edge, title rule, status
-       rule), --rule for anything subordinate. The only round thing left is the
-       status lamp, because a lamp is round.
-     MONO IS THE VOICE.  Everything in the frame is machine output — a tab
-       name, a chain id, a mode — so all of it is JetBrains Mono on the type
-       scale. There is no Inter in the shell at all; the frame never speaks a
-       human sentence.
+     HAIRLINE, FLAT.  No gradient, no shadow, no glow. Every boundary in here
+       is one rule at one of two weights — --rule-strong where the frame
+       divides itself from the work (sidebar edge, title rule, status rule),
+       --rule for anything subordinate. Corners come from the shape tokens:
+       --radius-sm on anything you press, --radius-pill on a chip or a rail,
+       --radius-dot on a lamp.
+     WORDS IN INTER, VALUES IN MONO.  A tab name, a nav row, a label, a mode
+       are words, so they take --ui. What a machine printed — a chain id, an
+       address, a chip's value, a status-line figure — takes --data.
      THE CELL IS THE UNIT.  Nav rows are --row (28px). Tags are one 20px line.
        Metrics come from --sidebar-w / --topbar-h / --statusbar-h so the frame
        cannot drift from the token layer.
@@ -113,24 +113,24 @@
   border-bottom: 1px solid var(--rule-strong);
   flex: none;
 }
-/* Inverse video, not a badge: a square block with the letter knocked out of
-   it. Indigo because a brand mark moves no money. The radial gradient, the
-   8px radius and the drop glow this used to wear are all retired. */
+/* Inverse video, not a badge: a block with the letter knocked out of it.
+   Indigo because a brand mark moves no money. A logo mark rather than a
+   machine value, so the letter is set in the brand word's own face. */
 .side-brand .glyph {
   display: grid;
   place-items: center;
   width: var(--s5);
   height: var(--s5);
   flex: none;
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   background: var(--indigo-fill);
   color: var(--on-fill-cool);
-  font: var(--t-base) var(--mono);
+  font: var(--t-base) var(--ui);
   font-weight: 700;
   letter-spacing: 0;
 }
 .side-brand .word {
-  font: var(--t-base) var(--mono);
+  font: var(--t-base) var(--ui);
   font-weight: 700;
   letter-spacing: var(--ls-body);
   white-space: nowrap;
@@ -152,7 +152,7 @@
   scrollbar-width: thin;
 }
 .side-label {
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   color: var(--dimmer);
@@ -171,11 +171,11 @@
   height: var(--row);
   padding: 0 var(--s2) 0 var(--nav-gutter);
   border: 0;
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   background: none;
   box-shadow: none;
   color: var(--dim);
-  font: var(--t-small) var(--mono);
+  font: var(--t-small) var(--ui);
   letter-spacing: var(--ls-body);
   text-transform: none;
   text-align: left;
@@ -191,8 +191,9 @@
 .side-item svg {
   flex: none;
 }
-/* The face is monospaced, so the weight can go to 700 without moving a single
-   character — the active row gets heavier in place. */
+/* The row is full width and its word is left-aligned and alone, so going to
+   700 widens the word without moving anything after it — the active row gets
+   heavier in place. */
 .side-item.is-on {
   background: var(--tint-indigo);
   color: var(--ink);
@@ -215,10 +216,10 @@
   min-height: var(--row);
   padding: 0 var(--s2) 0 calc(var(--nav-gutter) + var(--s3));
   border: 0;
-  border-radius: var(--radius-sm, var(--radius));
+  border-radius: var(--radius-sm);
   background: none;
   color: var(--dim);
-  font: var(--t-small) var(--sans);
+  font: var(--t-small) var(--ui);
   letter-spacing: var(--ls-body);
   text-align: left;
   white-space: nowrap;
@@ -252,7 +253,7 @@
   top: 0;
   bottom: 0;
   width: 2px;
-  border-radius: var(--radius);
+  border-radius: var(--radius-pill);
   background: var(--indigo);
 }
 
@@ -287,7 +288,7 @@
 .side-item .side-sub {
   margin-left: auto;
   padding-left: var(--s2);
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--data);
   letter-spacing: var(--ls-caps);
   color: var(--dimmer);
 }
@@ -327,7 +328,7 @@
   gap: var(--s2);
   min-width: 0;
   overflow: hidden;
-  font: var(--t-base) var(--mono);
+  font: var(--t-base) var(--ui);
   font-weight: 700;
   letter-spacing: var(--ls-body);
   white-space: nowrap;
@@ -336,7 +337,7 @@
   display: block;
   min-width: 0;
   margin-top: 0;
-  font: var(--t-small) var(--mono);
+  font: var(--t-small) var(--ui);
   letter-spacing: var(--ls-wide);
   color: var(--dim);
   overflow: hidden;
@@ -348,8 +349,9 @@
   flex: 1 0 100%;
   margin: 0 0 var(--s2);
 }
+/* A field in a 40px title row: the dense control box, not the nav row's. */
 .topbar input {
-  height: var(--row);
+  height: var(--control-h-dense);
   width: 18ch;
   padding: 0 var(--s2);
 }
@@ -359,11 +361,12 @@
 }
 
 /* ── tags ─────────────────────────────────────────────────────────────────
-   ONE SQUARE TAG, TWO CALLERS. .chip is the top bar's chain/user readout here
-   and the step-header state pill in styles.css — same name, and until now two
+   ONE TAG, TWO CALLERS. .chip is the top bar's chain/user readout here and
+   the step-header state pill in styles.css — same name, and until now two
    opposite shapes, with this file loading second and silently pushing a 34px
    sans pill into every step header. So the shape is declared once, here, in
-   the form both of them want: a 20px mono-caps cell, radius 0.
+   the form both of them want: a 20px caps pill. The key is a word (--ui); the
+   value is what the machine printed (--data, on .chip .v).
 
    Deliberately no colour: the step chip's is-now / is-done / grey states stay
    the business of styles.css, and only the top bar's own instance takes a
@@ -382,8 +385,8 @@
   flex: none;
   height: var(--s5);
   padding: 0 var(--s2);
-  border-radius: var(--radius);
-  font: var(--t-micro) var(--mono);
+  border-radius: var(--radius-pill);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   white-space: nowrap;
@@ -398,7 +401,7 @@
 }
 /* A machine value is printed verbatim — not tracked, not capitalised. */
 .chip .v {
-  font-family: var(--mono);
+  font-family: var(--data);
   font-size: var(--fs-small);
   font-weight: 700;
   letter-spacing: var(--ls-body);
@@ -406,8 +409,8 @@
   color: var(--ink);
   font-variant-numeric: tabular-nums;
 }
-/* The one round thing left in the console: a lamp is round. Painted in the
-   theme-independent fills, because a lamp reads the same on any ground. */
+/* A lamp is a true circle, not a pill. Painted in the theme-independent
+   fills, because a lamp reads the same on any ground. */
 .chip-dot {
   width: 6px;
   height: 6px;
@@ -434,11 +437,11 @@
   flex: none;
   height: var(--s5);
   padding: 0 var(--s2);
-  border-radius: var(--radius);
+  border-radius: var(--radius-pill);
   border: 1px solid var(--jade-dim);
   color: var(--jade);
   background: var(--tint-jade);
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   white-space: nowrap;
@@ -485,7 +488,7 @@
   padding: 1px var(--s3) 0;
   background: var(--panel-2);
   border-top: 1px solid var(--rule-strong);
-  font: var(--t-micro) var(--mono);
+  font: var(--t-micro) var(--ui);
   letter-spacing: var(--ls-caps);
   text-transform: uppercase;
   color: var(--dim);
@@ -497,6 +500,7 @@
 /* Values are machine output: verbatim case, no tracking, tabular. */
 .statusbar b {
   color: var(--ink);
+  font-family: var(--data);
   font-size: var(--fs-small);
   /* An 11px inline inside the bar's 10px/16px strut grows the line box to 17px
      and drags its own baseline half a pixel off everyone else's — so the items
@@ -617,8 +621,8 @@
    meaning it costs nothing.
 
    The second pixel of the frame is an inset ring rather than a 2px border, and
-   that is not decoration: the padding stays at the ladder's 6px, so the control
-   keeps the console's 34px box and does not jump 2px shorter the moment Busy
+   that is not decoration: the padding stays at the ladder's, so the control
+   keeps the console's --control-h box and does not jump 2px shorter the moment Busy
    disables it — and `button[disabled]:disabled` in styles.css already clears
    box-shadow, so a disabled primary drops out of the ladder cleanly with no
    second rule to remember. */
@@ -627,7 +631,7 @@ button.btn-primary,
   background: transparent;
   border: 1px solid var(--indigo);
   box-shadow: inset 0 0 0 1px var(--indigo);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   color: var(--indigo-bright);
   font-weight: 700;
 }
@@ -658,9 +662,9 @@ button.btn-primary:hover:not(:disabled),
   color: var(--dim);
   background: none;
   border: 1px solid var(--rule);
-  border-radius: var(--radius);
+  border-radius: var(--radius-sm);
   box-shadow: none;
-  font: var(--t-small) var(--mono);
+  font: var(--t-small) var(--ui);
   letter-spacing: var(--ls-body);
   text-transform: none;
   cursor: pointer;
@@ -794,9 +798,11 @@ button.btn-primary:hover:not(:disabled),
   }
 }
 
-/* Transfer page: one status cell per step of a fund or sweep job. */
+/* Transfer page: one status cell per step of a fund or sweep job. The status
+   ("mined", "refused: NONCE") is the value side of a status readout, so it
+   takes the data face. */
 .job-cell {
-  font-family: var(--mono, 'JetBrains Mono', monospace);
+  font-family: var(--data);
   font-size: 12px;
   color: var(--dim);
 }
