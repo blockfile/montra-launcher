@@ -3,7 +3,7 @@ import Step from './Step.jsx';
 import { Busy } from './Section.jsx';
 import Address from './Address.jsx';
 import { showUnits, isPositive } from '../lib/amounts.js';
-import { sumBalances } from '../lib/balanceTotals.js';
+import { sumBalances, describeTotal } from '../lib/balanceTotals.js';
 
 /**
  * What every wallet holds, read-only, for the Transfer view.
@@ -35,6 +35,16 @@ export default function BalancesPanel({ dev, wallets, quote, explorer, reload })
       <span className={`bal ${isPositive(value) ? '' : 'zero'}`}>{showUnits(value, decimals)}</span>
     </td>
   );
+  // A total missing some balances is marked on the figure itself, with its count.
+  const totalCell = (sum, decimals) => {
+    const t = describeTotal(sum, decimals);
+    return (
+      <td className="num">
+        <span className={`bal${t.partial ? ' partial' : ''}`}>{t.figure}</span>
+        {t.partial && <span className="bal-unread"> {t.note}</span>}
+      </td>
+    );
+  };
 
   return (
     <Step n={null} label="Transfer" id="balances" title="Balances" state="now">
@@ -69,17 +79,9 @@ export default function BalancesPanel({ dev, wallets, quote, explorer, reload })
             </tbody>
             <tfoot>
               <tr>
-                <td>
-                  Total{hype.unread || (q && q.unread) ? ' (some balances unread)' : ''}
-                </td>
-                <td className="num">
-                  <span className="bal">{showUnits(hype.total.toString(), 18)}</span>
-                </td>
-                {erc20 && (
-                  <td className="num">
-                    <span className="bal">{showUnits(q.total.toString(), quote.decimals)}</span>
-                  </td>
-                )}
+                <td>Total</td>
+                {totalCell(hype, 18)}
+                {erc20 && totalCell(q, quote.decimals)}
               </tr>
             </tfoot>
           </table>

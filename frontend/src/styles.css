@@ -2735,6 +2735,19 @@ a.addr-text.is-plain:focus-visible {
   color: var(--jade);
   font-weight: 700;
 }
+/* A TOTAL THAT IS A FLOOR. When some balances were not read the sum is only a
+   lower bound, so the figure says so itself ("≥") and the count rides beside it,
+   both in the warn ink .notice.warn uses. A complete total keeps plain .bal. The
+   count is words, so it takes the UI face rather than the cell's data face. */
+.bal.partial,
+.bal-unread {
+  color: var(--amber);
+}
+.bal-unread {
+  font: var(--t-small) var(--ui);
+  letter-spacing: var(--ls-wide);
+  white-space: nowrap;
+}
 /* How much more of the pair token this row needs, under the balance that is
    short of it. No colour of its own — it inherits the vermilion above — so this
    adds the size of the problem to a row that is already flagged, rather than
