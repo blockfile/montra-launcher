@@ -472,9 +472,14 @@
   scrollbar-width: thin;
   scrollbar-gutter: stable;
 }
+/* ONE INSET. The scroller's padding is the page's breathing room; main's own
+   padding (styles.css) is the fallback for a main rendered outside the shell,
+   and inside it the two stacked into 40px at the sides, 80 at the bottom and,
+   with the first notice's margin, 52 above the first thing on the page. */
 .content > main {
   max-width: var(--measure, 1080px);
   margin: 0 auto;
+  padding: 0;
 }
 
 /* ── status line ──────────────────────────────────────────────────────────*/

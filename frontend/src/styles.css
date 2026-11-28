@@ -709,6 +709,12 @@ main {
      gap it has to cross. */
   gap: var(--seq-gap);
 }
+/* The page-level notices (dry run, live, read error) are main's grid items, and
+   the gap above spaces them. A notice's own top margin is for a notice inside a
+   pane body; here it only pushed the first one 12px further from the top. */
+main > .notice {
+  margin-top: 0;
+}
 
 /* The step cards are NOT children of the grid above. ConsolePage.jsx mounts
    every panel once inside its own root div, each in a wrapper the active tab
