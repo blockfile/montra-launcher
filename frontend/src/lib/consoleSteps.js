@@ -32,7 +32,7 @@ export const STEPS = [
     id: 'step-fund',
     title: 'Fund the wallets',
     detail: 'direct transfers from the dev wallet',
-    views: ['launch', 'transfer'],
+    views: ['launch'],
   },
   {
     key: 'launch',
@@ -64,7 +64,7 @@ export const STEPS = [
     id: 'step-sweep',
     title: 'Sweep back',
     detail: 'collect what is left into the dev wallet',
-    views: ['launch', 'transfer'],
+    views: ['launch'],
   },
 ];
 
@@ -142,6 +142,27 @@ export function currentStep(facts = {}) {
 export function visibleSteps(view) {
   if (!VIEWS.has(view)) return [];
   return STEPS.filter((s) => s.views.includes(view));
+}
+
+// The Transfer tab's own panels. Not launch steps: they run on the transfer scope's
+// source and destination wallets, which the launch tab never touches.
+export const TRANSFER_PANELS = [
+  { key: 'source', id: 'transfer-source', title: 'Source wallet' },
+  { key: 'dest', id: 'transfer-dest', title: 'Destination wallets' },
+  { key: 'send', id: 'transfer-send', title: 'Send — one to many' },
+  { key: 'sweep', id: 'transfer-sweep', title: 'Sweep back to source' },
+];
+
+/** `done` | `now` | `later` for one Transfer panel. Presentation only, like stepState. */
+export function transferState(key, { hasSource = false, destCount = 0 } = {}) {
+  const ready = Boolean(hasSource) && destCount > 0;
+  switch (key) {
+    case 'source': return hasSource ? 'done' : 'now';
+    case 'dest': return destCount > 0 ? 'done' : hasSource ? 'now' : 'later';
+    case 'send':
+    case 'sweep': return ready ? 'now' : 'later';
+    default: return 'later';
+  }
 }
 
 /** The visible steps with their live state attached, for the nav and the page. */

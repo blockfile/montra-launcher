@@ -6,13 +6,16 @@
  * file contains, and a dialog that names the wrong count on a key export is its
  * own hazard. The two are deliberately not shared.
  *
- * THE DEV AND BUNDLE ROLES ARE THE FLOOR. `role` and `walletIds` only ever
+ * THE SCOPE'S TWO ROLES ARE THE FLOOR (dev and bundle for launch, source and dest for transfer). `role` and `walletIds` only ever
  * narrow it, so no argument shape can widen the answer to another wallet.
  */
 
-/** Every wallet this console owns: its dev wallet and its bundle wallets. */
-export function tabWallets(wallets) {
-  return (wallets || []).filter((w) => w?.role === 'dev' || w?.role === 'bundle');
+import { scopeOf } from '../lib/scopes.js';
+
+/** Every wallet one scope owns: launch's dev and bundle wallets, or transfer's source and dest. */
+export function tabWallets(wallets, scope = 'launch') {
+  const { source, targets } = scopeOf(scope);
+  return (wallets || []).filter((w) => w?.role === source || w?.role === targets);
 }
 
 /**
@@ -27,8 +30,8 @@ export function tabWallets(wallets) {
  * Returns { kind, wallets, tabCount } — tabCount is the floor's size, so a
  * filtered dialog can say "N of M" without recomputing it.
  */
-export function resolveBackupScope(wallets, { role = null, walletIds = null } = {}) {
-  const tab = tabWallets(wallets);
+export function resolveBackupScope(wallets, { role = null, walletIds = null, scope = 'launch' } = {}) {
+  const tab = tabWallets(wallets, scope);
   if (Array.isArray(walletIds)) {
     const wanted = new Set(walletIds.map(String));
     return { kind: 'selected', wallets: tab.filter((w) => wanted.has(String(w.id))), tabCount: tab.length };

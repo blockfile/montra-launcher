@@ -108,7 +108,9 @@ export const health = () => api('/health');
 export const menu = () => api('/montra/menu');
 
 // Wallets. Amounts come back as decimal-string wei; null means unread.
-export const wallets = ({ quote, token } = {}) => api(`/wallets${qs({ quote, token })}`);
+// `scope` rides along only for 'transfer', so launch URLs stay exactly what they were.
+export const wallets = ({ quote, token, scope } = {}) =>
+  api(`/wallets${qs({ quote, token, scope: scope === 'transfer' ? 'transfer' : undefined })}`);
 export const generate = (count, label, role) => api('/wallets/generate', 'POST', { count, label, role });
 export const importKeys = (keys, label, role) => api('/wallets/import', 'POST', { privateKeys: keys, label, role });
 export const removeWallet = (id) => api(`/wallets/${seg(id)}`, 'DELETE');
@@ -120,7 +122,7 @@ export const fund = (body) => api('/transfer/fund', 'POST', body);
 export const fundJob = (id) => api(`/transfer/fund/${seg(id)}`);
 export const stopFund = (id) => api(`/transfer/fund/${seg(id)}/stop`, 'POST');
 export const resumeFund = (id) => api(`/transfer/fund/${seg(id)}/resume`, 'POST');
-export const budget = () => api('/transfer/budget');
+export const budget = (scope) => api(`/transfer/budget${qs({ scope: scope === 'transfer' ? 'transfer' : undefined })}`);
 
 // Sweep.
 export const sweep = (body) => api('/transfer/sweep', 'POST', body);

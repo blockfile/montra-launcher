@@ -75,6 +75,31 @@ test('tabWallets and tierWord', () => {
   assert.equal(tierWord('dev'), 'dev');
 });
 
+// The transfer scope has its own two roles; the launch roles match nothing there.
+
+const TRANSFER_ALL = [
+  { id: 's', role: 'source' },
+  { id: 'd1', role: 'dest' },
+  { id: 'd2', role: 'dest' },
+  { id: '1', role: 'dev' },
+  { id: '2', role: 'bundle' },
+];
+
+test('the transfer scope covers source and dest only', () => {
+  assert.deepEqual(ids(tabWallets(TRANSFER_ALL, 'transfer')), ['d1', 'd2', 's']);
+  assert.deepEqual(ids(tabWallets(TRANSFER_ALL, 'launch')), ['1', '2']);
+  assert.deepEqual(ids(tabWallets(TRANSFER_ALL)), ['1', '2']);
+  const all = resolveBackupScope(TRANSFER_ALL, { scope: 'transfer' });
+  assert.deepEqual(ids(all.wallets), ['d1', 'd2', 's']);
+  assert.equal(all.tabCount, 3);
+});
+
+test('a launch role on the transfer scope matches nothing, and ids cannot widen it', () => {
+  assert.deepEqual(resolveBackupScope(TRANSFER_ALL, { scope: 'transfer', role: 'dev' }).wallets, []);
+  assert.deepEqual(ids(resolveBackupScope(TRANSFER_ALL, { scope: 'transfer', role: 'dest' }).wallets), ['d1', 'd2']);
+  assert.deepEqual(ids(resolveBackupScope(TRANSFER_ALL, { scope: 'transfer', walletIds: ['s', '1'] }).wallets), ['s']);
+});
+
 // The file's name: what it holds, counted.
 //
 // The name outlives the dialog (a file on a USB stick is known by its name

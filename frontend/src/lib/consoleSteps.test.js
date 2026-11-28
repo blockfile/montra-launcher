@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { STEPS, VIEWS, stepState, visibleSteps, stepModel, currentStep } from './consoleSteps.js';
+import { STEPS, VIEWS, TRANSFER_PANELS, stepState, transferState, visibleSteps, stepModel, currentStep } from './consoleSteps.js';
 
 const NONE = { hasDev: false, walletCount: 0, launched: false, hasToken: false };
 
@@ -16,8 +16,9 @@ test('the order of work is the seven steps, numbered 1..7', () => {
   }
 });
 
-test('the transfer view is exactly fund and sweep, in that order', () => {
-  assert.deepEqual(visibleSteps('transfer').map((s) => s.key), ['fund', 'sweep']);
+test('every step is a launch step; the transfer view has none of them', () => {
+  for (const s of STEPS) assert.deepEqual(s.views, ['launch'], s.key);
+  assert.deepEqual(visibleSteps('transfer'), []);
 });
 
 test('the launch view is every step, in the order of work', () => {
@@ -78,9 +79,32 @@ test('stepModel carries the state onto each visible step', () => {
   assert.equal(model[0].title, STEPS[0].title);
 });
 
-test('stepModel on the transfer view is fund then sweep', () => {
-  const model = stepModel('transfer', { ...NONE, hasDev: true, walletCount: 3 });
-  assert.deepEqual(model.map((s) => s.key), ['fund', 'sweep']);
+test('stepModel on the transfer view is empty: the transfer tab has its own panels', () => {
+  assert.deepEqual(stepModel('transfer', { ...NONE, hasDev: true, walletCount: 3 }), []);
+});
+
+test('TRANSFER_PANELS are source, dest, send, sweep', () => {
+  assert.deepEqual(TRANSFER_PANELS, [
+    { key: 'source', id: 'transfer-source', title: 'Source wallet' },
+    { key: 'dest', id: 'transfer-dest', title: 'Destination wallets' },
+    { key: 'send', id: 'transfer-send', title: 'Send — one to many' },
+    { key: 'sweep', id: 'transfer-sweep', title: 'Sweep back to source' },
+  ]);
+});
+
+test('transferState follows the source and the destinations', () => {
+  assert.equal(transferState('source', { hasSource: false, destCount: 0 }), 'now');
+  assert.equal(transferState('source', { hasSource: true, destCount: 0 }), 'done');
+  assert.equal(transferState('dest', { hasSource: false, destCount: 0 }), 'later');
+  assert.equal(transferState('dest', { hasSource: true, destCount: 0 }), 'now');
+  assert.equal(transferState('dest', { hasSource: true, destCount: 3 }), 'done');
+  for (const key of ['send', 'sweep']) {
+    assert.equal(transferState(key, { hasSource: true, destCount: 0 }), 'later', key);
+    assert.equal(transferState(key, { hasSource: false, destCount: 2 }), 'later', key);
+    assert.equal(transferState(key, { hasSource: true, destCount: 2 }), 'now', key);
+  }
+  assert.equal(transferState('nope', { hasSource: true, destCount: 2 }), 'later');
+  assert.equal(transferState('send'), 'later');
 });
 
 test('VIEWS names both views', () => {
