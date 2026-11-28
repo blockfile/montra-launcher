@@ -30,9 +30,9 @@ function report(message) {
 }
 
 /**
- * The whole console. Every panel is mounted once, here, and the active view only
- * decides which are visible (`hidden`, never unmounted), so fund and sweep are
- * the same instance on both tabs and a running job's poll survives a switch.
+ * The whole console. Every panel is mounted once per scope, here (the launch panels
+ * and the four transfer panels), and the active view only decides which are visible
+ * (`hidden`, never unmounted), so a running job's poll survives a tab switch.
  */
 export default function ConsolePage({ view, onFacts, health, menu, quote: quoteAddress, setQuote, dryRun, live }) {
   const [data, setData] = useState({ dev: null, wallets: [] });
@@ -150,8 +150,9 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
   const model = stepModel(view, facts);
   const byKey = new Map(model.map((s) => [s.key, s]));
   const lastKey = visible.length ? visible[visible.length - 1].key : null;
-  // On the transfer view two operations in no fixed order are not a procedure,
-  // so the number is dropped and only the title and state remain.
+  // The launch panels are launch-only now, so the 'Transfer' branch below only
+  // labels panels that are hidden on that view; the transfer panels build their own
+  // steps (tStep). Kept so a launch panel is never numbered on the transfer view.
   const step = (key) => {
     const s = byKey.get(key) || { ...STEPS.find((x) => x.key === key), state: stepState(key, facts) };
     const numbered = view !== 'transfer';

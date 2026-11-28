@@ -1611,7 +1611,7 @@ section > h2 .chip svg {
   background: var(--jade-fill);
   border-color: var(--jade-fill);
 }
-/* An unnumbered panel (a Transfer-view operation, or the balances) is threaded
+/* An unnumbered panel (a Transfer-view panel) is threaded
    onto the same spine, so it gets a mark instead of a number. */
 .node-dot {
   width: 5px;
@@ -2396,14 +2396,8 @@ a.addr-text.is-plain:focus-visible {
    lower bound, so the figure says so itself ("≥") and the count rides beside it,
    both in the warn ink .notice.warn uses. A complete total keeps plain .bal. The
    count is words, so it takes the UI face rather than the cell's data face. */
-.bal.partial,
-.bal-unread {
+.bal.partial {
   color: var(--amber);
-}
-.bal-unread {
-  font: var(--t-small) var(--ui);
-  letter-spacing: var(--ls-wide);
-  white-space: nowrap;
 }
 
 /* What a typed amount buys, drawn beside the amount. Grey: it is a figure, not

@@ -232,10 +232,10 @@ export default function FundPanel({ scope, step, dev, wallets, quote, dryRun, re
           <div className="row">
             <span className="ctl-label">Mode</span>
             <label>
-              <input type="radio" name="fund-mode" checked={mode === 'exact'} onChange={() => setMode('exact')} /> Exact
+              <input type="radio" name={sc.name === 'transfer' ? 'transfer-fund-mode' : 'fund-mode'} checked={mode === 'exact'} onChange={() => setMode('exact')} /> Exact
             </label>
             <label>
-              <input type="radio" name="fund-mode" checked={mode === 'topup'} onChange={() => setMode('topup')} /> Top up to
+              <input type="radio" name={sc.name === 'transfer' ? 'transfer-fund-mode' : 'fund-mode'} checked={mode === 'topup'} onChange={() => setMode('topup')} /> Top up to
             </label>
             <span className="hint">Top up sends only the difference from what the wallet holds</span>
           </div>

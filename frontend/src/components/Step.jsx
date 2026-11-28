@@ -55,7 +55,7 @@ export function Node({ n, state, small = false }) {
 
   return (
     <m.span className={`node is-${state}${small ? ' is-small' : ''}`} animate={controls}>
-      {/* An unnumbered panel (a Transfer-view operation, or the balances) is
+      {/* An unnumbered panel (a Transfer-view operation, or a Transfer panel) is
           given a node without a number rather than a number nobody asked for. */}
       {n == null ? <span className="node-dot" /> : n}
     </m.span>

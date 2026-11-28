@@ -89,14 +89,14 @@ Work through these in order.
    If the wallet's nonce was already used by that block but no receipt is visible yet, the trade may have landed and a read node is lagging. It is never re-quoted. Resume it again later: it records the trade once its receipt shows.
 3. **"Checking an earlier send of job `<id>` … try again in 15 s."** The console has seen once that the transaction is dead: another transaction used its nonce, or a trade's deadline passed with its nonce still unused. Read nodes can lag, so it needs a second look at least 15 s later. Press the same button again after 15 s. The second check marks the old step `dropped`.
 4. **Last resort, for a transfer or an approval stuck for good.** Use this when Resume keeps failing and the wallet's nonce never moves. Never do it for a trade; wait for the trade's deadline instead.
-   1. Export the wallet's key (Transfer page, **Export dev wallet** or **Export selected**).
+   1. Export the wallet's key (Launch tab: **Export dev wallet**, **Export bundle** or **Export N selected** for a dev or bundle wallet; Transfer tab: **Export source wallet**, **Export destination** or **Export N selected** for a source or destination wallet).
    2. In a wallet app on Elysium through the Montra RPC (`https://rpc.montramarkets.xyz`, chain 99901), send **0 HYPE to the wallet's own address** at the stuck nonce. The stuck nonce is the step's `nonce` in the job record (`GET /api/jobs`), and is normally the wallet's next nonce. If Montra answers `nonce-pending`, the old bytes are still on their way: stop and wait for them.
    3. Once the self-transfer lands, the account's nonce is past the stuck one. Start the new job, wait 15 s, and start it again. The second check marks the old step `dropped`, and the new job goes ahead.
 
 ### Limits to know
 
 - On a row with an anti-snipe window, the buys wait until the window ends. There is no option to buy inside it, where a buy keeps about 1% of its tokens.
-- `MAX_WALLETS` caps the wallets per user (default 25).
+- `MAX_WALLETS` caps the wallets per role per user (default 25): bundle wallets and destination wallets are counted separately.
 - A logo is at most 2 MB (PNG, JPEG, WebP or GIF, at least 64x64). Montra clears an upload that no launch names after about an hour, so the logo is uploaded at preflight.
 
 ## Transfer tab
