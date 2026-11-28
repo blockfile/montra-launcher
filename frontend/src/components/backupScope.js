@@ -23,12 +23,25 @@ export function assertBackupScope(scope) {
   return scope;
 }
 
-/** Throws unless the backend's answer is for the scope that was asked: the file must never hold the other scope's keys. */
+/**
+ * Throws unless the backend's answer is for the scope that was asked: the file must never hold the
+ * other scope's keys. The label is not taken on trust: every wallet in the answer must carry one of
+ * the scope's two roles. Called before any file is built, so a refusal saves nothing.
+ */
 export function checkBackupScope(data, scope) {
   assertBackupScope(scope);
   if (data?.walletScope !== scope) {
     throw new Error(
       `the backup came back for the ${data?.walletScope ?? 'unknown'} scope, not ${scope}: nothing was saved`
+    );
+  }
+  if (!Array.isArray(data.wallets)) throw new Error('the backup came back with no list of wallets: nothing was saved');
+  const { source, targets } = scopeOf(scope);
+  const stray = data.wallets.find((w) => w?.role !== source && w?.role !== targets);
+  if (stray) {
+    throw new Error(
+      `the ${scope} backup came back holding a wallet with role ${JSON.stringify(stray?.role ?? null)}, ` +
+        `not ${source} or ${targets}: nothing was saved`
     );
   }
 }
@@ -100,7 +113,8 @@ export function describeBackup({ scope, kind, count, tabCount = count, role = nu
     }
     return {
       title: `This downloads the PRIVATE KEY of all ${count} wallet${plural}.`,
-      covers: 'It is the source wallet and the destination wallets.',
+      covers:
+        "It is the source wallet and the destination wallets. The Launch tab's wallets are NOT in this file — back them up from the Launch tab.",
     };
   }
   const word = tierWord(role);
@@ -119,9 +133,11 @@ export function describeBackup({ scope, kind, count, tabCount = count, role = nu
           : 'It is the bundle wallets only — the dev wallet is not in this file.',
     };
   }
+  // Not "every wallet on this account": the Transfer tab's keys are a separate file.
   return {
     title: `This downloads the PRIVATE KEY of all ${count} wallet${plural}.`,
-    covers: 'It is every wallet on this account: the dev wallet and the bundle wallets.',
+    covers:
+      "It is the dev wallet and the bundle wallets. The Transfer tab's source and destination wallets are NOT in this file — back them up from the Transfer tab.",
   };
 }
 
@@ -130,16 +146,21 @@ export function describeBackup({ scope, kind, count, tabCount = count, role = nu
  * e.g. 25pcs-MONTRA-bundle-wallets-2026-09-11.xlsx.
  *
  * `what` comes from what the file HOLDS, not from what was asked for: when every
- * wallet in it has the same role it is that role's word; a mixed file is plain
- * "wallets", or "all-wallets" when nothing narrowed it. A narrowed export keeps
- * its qualifier in front ("selected").
+ * wallet in it has the same role it is that role's word; a mixed file names its
+ * scope ("launch-wallets", "transfer-wallets"), never "all", because neither
+ * tab's file holds the other tab's keys. A selected launch file is plain
+ * "selected-wallets". A narrowed export keeps its qualifier in front ("selected").
+ *
+ * `scope` is required, like everywhere else on the key-export path: no caller
+ * gets a name by leaving it out.
  *
  * NOT tierWord. That hands an unknown role back raw, which a dialog sentence can
  * survive and a filename cannot. Only the scope's own roles ever become a word.
  *
  * The date is UTC, like the exportedAt it is normally handed.
  */
-export function backupFileName({ wallets = [], qualifier = '', ext = 'json', date = new Date(), scope = 'launch' } = {}) {
+export function backupFileName({ wallets = [], qualifier = '', ext = 'json', date = new Date(), scope } = {}) {
+  assertBackupScope(scope);
   const list = wallets || [];
   const held = new Set(list.map((w) => w?.role));
   const only = held.size === 1 ? [...held][0] : undefined;
@@ -156,8 +177,9 @@ export function backupFileName({ wallets = [], qualifier = '', ext = 'json', dat
         ? 'bundle'
         : '';
   const noun = list.length === 1 ? 'wallet' : 'wallets';
-  // A mixed file names its scope on transfer ("transfer-wallets"); launch keeps "all".
-  const lead = kind ? qualifier : transfer ? [qualifier, 'transfer'].filter(Boolean).join('-') : qualifier || 'all';
+  // A mixed file names its scope: "transfer-wallets" (also when selected), and
+  // "launch-wallets" for a full launch export.
+  const lead = kind ? qualifier : transfer ? [qualifier, 'transfer'].filter(Boolean).join('-') : qualifier || 'launch';
   const what = [lead, kind, noun].filter(Boolean).join('-');
   return `${list.length}pcs-MONTRA-${what}-${date.toISOString().slice(0, 10)}.${ext}`;
 }

@@ -165,6 +165,26 @@ test('backup is scoped: transfer exports source + dest only, none exports dev + 
   });
 });
 
+test("a full backup's note names the other tab's wallets as NOT in the file, in the dialog's words", async () => {
+  seed();
+  await withServer(ctxWith(), async (base) => {
+    const launch = await (await post(base, '/api/wallets/backup', { confirm: true })).json();
+    assert.equal(launch.walletScope, 'launch');
+    assert.equal(
+      launch.note,
+      "It is the dev wallet and the bundle wallets. The Transfer tab's source and destination wallets are NOT in this file — back them up from the Transfer tab."
+    );
+    assert.doesNotMatch(launch.note, /every wallet/i);
+
+    const transfer = await (await post(base, '/api/wallets/backup', { confirm: true, scope: 'transfer' })).json();
+    assert.equal(transfer.walletScope, 'transfer');
+    assert.equal(
+      transfer.note,
+      "It is the source wallet and the destination wallets. The Launch tab's wallets are NOT in this file — back them up from the Launch tab."
+    );
+  });
+});
+
 test('an RPC failure on GET /wallets is not a 400; a bad scope still is', async () => {
   seed();
   const ctx = ctxWith();

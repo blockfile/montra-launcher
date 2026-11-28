@@ -185,7 +185,7 @@ test('delete, export and backup', async () => {
       assert.equal(r.status, 400);
       r = await post(base, '/api/wallets/backup', { confirm: true });
       assert.equal(r.status, 200);
-      assert.match((await r.json()).note, /Every wallet/);
+      assert.match((await r.json()).note, /^It is the dev wallet and the bundle wallets\. .* are NOT in this file/);
     } finally { console.warn = warn; }
     let r = await fetch(`${base}/api/wallets/${w.id}`, { method: 'DELETE', headers: H });
     assert.equal(r.status, 200);

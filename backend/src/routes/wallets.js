@@ -13,6 +13,17 @@ const { scopeOf, rolesOf } = require('../wallets/scopes');
 const WALLET_ROLES = new Set(['dev', 'bundle', 'source', 'dest']);
 const NATIVE = '0x0000000000000000000000000000000000000000';
 
+// What a full backup holds, per scope, in the same words as the console's dialog
+// (frontend/src/components/backupScope.js). Neither file is the whole account:
+// each names the other tab's wallets as missing, so nobody holding one file
+// thinks it is every key.
+const FULL_BACKUP_NOTE = {
+  launch:
+    "It is the dev wallet and the bundle wallets. The Transfer tab's source and destination wallets are NOT in this file — back them up from the Transfer tab.",
+  transfer:
+    "It is the source wallet and the destination wallets. The Launch tab's wallets are NOT in this file — back them up from the Launch tab.",
+};
+
 /** A request the caller got wrong: 400, never 500. */
 function badRequest(message) {
   const err = new Error(message);
@@ -278,7 +289,7 @@ module.exports = function walletRoutes(ctx) {
             ? `Selected export — ${wallets.length} of ${all.length} wallet(s), the rows ticked in the console. The rest are NOT in this file.`
             : role
               ? `Per-tier export — the ${wallets.length} ${role} wallet(s) only. Other wallets are NOT in this file.`
-              : `Every wallet — the ${rolesOf(scope)[0]} wallet and the ${rolesOf(scope)[1]} wallets.`,
+              : FULL_BACKUP_NOTE[scope.name],
         warning:
           'These private keys control real funds. Anyone holding this file can spend every wallet in it. ' +
           'Store it offline. There are no mnemonics: the keystore holds private keys only. ' +
