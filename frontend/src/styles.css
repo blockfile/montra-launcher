@@ -313,23 +313,33 @@
   --scrim: rgba(6, 6, 8, 0.82);
 
   /* ── TYPEFACES ─────────────────────────────────────────────────────────────
-     Two faces, and the split is a rule the operator can read: JetBrains Mono is
-     anything a machine produced — which is nearly everything here, so it is the
-     body voice — and Inter is anything a human wrote. --display resolves to the
-     mono stack so no rule referencing it breaks; there is no third voice. */
-  --mono: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
-  --sans: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
-  --display: var(--mono);
+     Two faces, and the split is a rule the operator can read:
+
+       --ui    Inter, for anything a person reads as language — headings,
+               labels, buttons, hints, prose, table headers, nav.
+       --data  JetBrains Mono, for anything a machine produced and a person
+               compares character by character — addresses, hashes, amounts,
+               counts, ids, percentages, gas, chain ids, chip values.
+
+     Monospace in a column of figures is not decoration: it is what makes the
+     digits line up. Monospace in a sentence is noise, and the console used to
+     be written entirely in it. --sans/--mono remain as aliases because ~70
+     rules still name them. */
+  --ui: 'Inter', system-ui, -apple-system, 'Segoe UI', sans-serif;
+  --data: 'JetBrains Mono', ui-monospace, 'SF Mono', Menlo, Consolas, monospace;
+  --sans: var(--ui);
+  --mono: var(--data);
+  --display: var(--ui);
 
   /* ── TYPE SCALE ────────────────────────────────────────────────────────────
-     Six steps replacing fourteen literals, all on the 20px line. Each token is
+     Six steps replacing fourteen literals, each with its own line height. Each token is
      a `font` shorthand MINUS the family, so the caller writes
      `font: var(--t-base) var(--mono)` and the family stays a semantic decision
-     rather than something the scale imposes. Weights are 400 / 500 / 700 only.
+     rather than something the scale imposes. Weights are 400 / 500 / 600 only.
 
        --t-micro  th, tags, chips, eyebrows, statusbar — with --ls-caps and
                   text-transform: uppercase. Also the new floor: nothing in this
-                  console is smaller than 10px, which retires the 9.5px
+                  console is smaller than 11px, which retires the 9.5px
                   .share .reverts label.
        --t-small  hints, station detail, .stage-wait — with --ls-wide
        --t-base   body, buttons, inputs, td, labels — the default
@@ -343,28 +353,29 @@
 
      The bare sizes are exposed too, for the handful of rules that set a size
      without owning the weight. */
-  --t-micro: 700 10px/16px;
-  --t-small: 400 11px/16px;
-  --t-base: 400 13px/20px;
-  --t-mid: 500 15px/20px;
-  --t-fig: 700 20px/24px;
-  --t-hero: 700 28px/32px;
-  --fs-micro: 10px;
-  --fs-small: 11px;
-  --fs-base: 13px;
-  --fs-mid: 15px;
-  --fs-fig: 20px;
-  --fs-hero: 28px;
+  --t-micro: 600 11px/16px;
+  --t-small: 400 12px/18px;
+  --t-base: 400 14px/22px;
+  --t-mid: 500 16px/24px;
+  --t-fig: 600 22px/28px;
+  --t-hero: 600 30px/36px;
+  --fs-micro: 11px;
+  --fs-small: 12px;
+  --fs-base: 14px;
+  --fs-mid: 16px;
+  --fs-fig: 22px;
+  --fs-hero: 30px;
 
-  /* Three trackings replacing twelve. Figures deliberately get NO negative
-     tracking: the body face is monospaced, the cell grid is the one claim this
-     design can actually prove, and tightening a figure would break it. */
-  --ls-caps: 0.12em;
-  --ls-wide: 0.04em;
-  --ls-body: 0.01em;
+  /* Inter needs less tracking than a monospaced face did, and wants a little
+     negative at display sizes. Figures still get none: the cell grid is the one
+     claim this design can prove, and tightening a figure would break it. */
+  --ls-caps: 0.08em;
+  --ls-wide: 0.02em;
+  --ls-body: 0;
+  --ls-tight: -0.01em;
 
   /* ── SPACE ─────────────────────────────────────────────────────────────────
-     One 4px scale. --lh is the 20px baseline every type step lands on; the
+     One 4px scale. --lh is the 22px base line height; the
      named tokens below it are the four measurements the layout is actually
      built from, so a pane's inset, its title band and its table row stop being
      magic numbers scattered across two files. */
@@ -376,15 +387,16 @@
   --s6: 24px;
   --s8: 32px;
   --s10: 40px;
-  --lh: 20px;
+  --lh: 22px;
 
-  --pad: 16px;
-  --band: 30px;
-  --row: 28px;
+  --pad: 20px;
+  --band: 44px;
+  --row: 32px;
+  --cell-y: 10px;
 
   /* ONE CONTROL BOX, STATED ONCE. Every input, select and button in a .row has
      to land on the same top and bottom edge, and until now that height existed
-     only as an arithmetic coincidence noted in a comment: 6px padding + a 20px
+     only as an arithmetic coincidence noted in a comment: 7px padding + a 22px
      line + 1px of border each side. A <select> never reached it — Chrome forces
      `line-height: normal` on the control and gives it a 19px content box, so
      every dropdown in the console shipped 1px short of the input beside it and
@@ -392,8 +404,8 @@
      controls that cannot compute their way to it are held at it.
      --control-h-dense is the same invariant inside a table cell, where the
      padding drops to 2px. */
-  --control-h: 34px;
-  --control-h-dense: 26px;
+  --control-h: 38px;
+  --control-h-dense: 30px;
 
   /* One tick box, one size, everywhere in the console. */
   --box: 16px;
@@ -402,7 +414,7 @@
      must cross the gap and land on the next pane's edge, which is the invariant
      the old stylesheet documented in prose and then hardcoded as -41px against
      a 40px gap: gap + 1, computed. */
-  --seq-gap: 24px;
+  --seq-gap: 20px;
   --rail-bottom: calc((var(--seq-gap) + 1px) * -1);
   --gutter: 44px;
 
@@ -413,13 +425,13 @@
   --measure: 1180px;
 
   /* ── SHAPE ─────────────────────────────────────────────────────────────────
-     Radius 0, everywhere. A terminal does not round its corners, and once the
-     radius is gone the only thing distinguishing a tag from a pill is the thing
-     that should have been distinguishing them all along — what it says. The one
-     round thing left in the console is the status lamp; native checkboxes are
-     the browser's business. */
-  --radius: 0;
-  --radius-lg: 0;
+     Corners, at the radius of the approved mockup. The stylesheet used to argue
+     that a terminal does not round its corners; the operator chose otherwise,
+     and a 7-step page of hard rectangles reads as a wall. */
+  --radius: 10px;
+  --radius-sm: 8px;
+  --radius-pill: 999px;
+  --radius-lg: 12px;
   --radius-dot: 50%;
 
   /* Kept as a token because ~40 rules reference it, and set to none because the
