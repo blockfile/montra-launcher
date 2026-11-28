@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { LazyMotion, MotionConfig, domAnimation } from 'framer-motion';
 import { LuRocket, LuArrowRightLeft } from 'react-icons/lu';
 import ThemeToggle from './ThemeToggle.jsx';
@@ -17,12 +17,13 @@ const HEALTH_MS = 15000;
 // The native gas token's "address" in Montra's quote list: the zero address.
 export const HYPE = '0x0000000000000000000000000000000000000000';
 
+// Launch is the whole procedure and first in the sidebar, so it is where a
+// first visit opens; a saved Transfer is still honoured.
 function savedPage() {
   try {
-    const p = localStorage.getItem(PAGE_KEY);
-    return p === 'launch' ? 'launch' : 'transfer';
+    return localStorage.getItem(PAGE_KEY) === 'transfer' ? 'transfer' : 'launch';
   } catch {
-    return 'transfer';
+    return 'launch';
   }
 }
 
@@ -52,7 +53,18 @@ export default function App() {
   // Several rows can be `now`; exactly one is the step you are on.
   const current = currentStep(facts);
 
+  // Both tabs scroll the one .content, so a deep Launch scroll would land
+  // Transfer clamped to its bottom. Each tab's position is kept here, taken as
+  // the tab is left and put back before paint on return; a tab never visited
+  // opens at the top.
+  const contentRef = useRef(null);
+  const scrolls = useRef({});
+  useLayoutEffect(() => {
+    if (contentRef.current) contentRef.current.scrollTop = scrolls.current[page] || 0;
+  }, [page]);
+
   const setPage = (p) => {
+    if (contentRef.current) scrolls.current[page] = contentRef.current.scrollTop;
     setPageState(p);
     try {
       localStorage.setItem(PAGE_KEY, p);
@@ -228,7 +240,7 @@ export default function App() {
             )}
           </header>
 
-          <div className="content">
+          <div className="content" ref={contentRef}>
             <main>
               {healthError && !health && (
                 <div className="notice danger">
