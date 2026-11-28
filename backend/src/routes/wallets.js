@@ -8,7 +8,9 @@ const { activityFor, viewFor } = require('../store/activity');
 const users = require('../users/users');
 const { requireApiKey, requireAuthConfigured } = require('../middleware/auth');
 
-const WALLET_ROLES = new Set(['dev', 'bundle']);
+const { scopeOf, rolesOf } = require('../wallets/scopes');
+
+const WALLET_ROLES = new Set(['dev', 'bundle', 'source', 'dest']);
 const NATIVE = '0x0000000000000000000000000000000000000000';
 
 /** A request the caller got wrong: 400, never 500. */
@@ -25,22 +27,25 @@ function asBadRequest(err) {
 }
 
 // keystore.add() refuses an unknown role too, but only after other checks, and the
-// bundle cap below must not be skippable by a typo, so the role is refused first.
+// cap below must not be skippable by a typo, so the role is refused first.
 function assertRole(role) {
-  if (!WALLET_ROLES.has(role)) throw badRequest(`role must be 'dev' or 'bundle' (got "${role}")`);
+  if (!WALLET_ROLES.has(role)) throw badRequest(`role must be one of ${[...WALLET_ROLES].join(', ')} (got "${role}")`);
 }
 
 module.exports = function walletRoutes(ctx) {
   const router = express.Router();
   const maxWallets = () => ctx.config.maxWallets;
 
-  // At most maxWallets bundle wallets per user, refused before the keystore is touched.
-  function assertBundleRoom(ks, role, adding) {
-    if (role !== 'bundle') return;
-    const have = ks.walletsWithRole('bundle').length;
+  // At most maxWallets wallets per target role (bundle, dest) per user, counted
+  // separately so one scope's wallets never use up the other's room. Refused
+  // before the keystore is touched.
+  const CAPPED = { bundle: 'bundle wallets', dest: 'destination wallets' };
+  function assertRoom(ks, role, adding) {
+    if (!CAPPED[role]) return;
+    const have = ks.walletsWithRole(role).length;
     if (have + adding > maxWallets()) {
       throw badRequest(
-        `at most ${maxWallets()} bundle wallets per user (MAX_WALLETS). You have ${have}; ` +
+        `at most ${maxWallets()} ${CAPPED[role]} per user (MAX_WALLETS). You have ${have}; ` +
           `${adding} more would be ${have + adding}. Remove some first, or add up to ${Math.max(0, maxWallets() - have)}.`
       );
     }
@@ -53,7 +58,9 @@ module.exports = function walletRoutes(ctx) {
   router.get('/wallets', requireApiKey, async (req, res, next) => {
     try {
       const ks = keystoreFor(req.user.id);
-      const all = ks.list();
+      const scope = scopeOf(req.query && req.query.scope);
+      // Only this scope's wallets: balances are read for them and nothing else.
+      const all = ks.list().filter((w) => w.role === scope.source || w.role === scope.targets);
       const q = req.query || {};
       let quote = null;
       if (typeof q.quote === 'string' && isAddress(q.quote)) {
@@ -71,12 +78,14 @@ module.exports = function walletRoutes(ctx) {
         if (token) out.token = b.tokens[token].toString();
         return out;
       };
+      // `dev` is the scope's source wallet (dev for launch, source for transfer);
+      // the key keeps its name so the launch response is unchanged.
       res.json({
-        dev: all.filter((w) => w.role === 'dev').map(view)[0] || null,
-        wallets: all.filter((w) => w.role !== 'dev').map(view),
+        dev: all.filter((w) => w.role === scope.source).map(view)[0] || null,
+        wallets: all.filter((w) => w.role === scope.targets).map(view),
       });
     } catch (err) {
-      next(err);
+      next(asBadRequest(err));
     }
   });
 
@@ -87,7 +96,7 @@ module.exports = function walletRoutes(ctx) {
       assertRole(role);
       const n = Number(count);
       if (!Number.isInteger(n) || n < 1 || n > 100) throw badRequest('count must be 1-100');
-      assertBundleRoom(ks, role, n);
+      assertRoom(ks, role, n);
       const made = ks.generate(n, { label, role });
       activityFor(req.user.id).record('wallets', `generated ${made.length} ${role} wallet(s)`, {
         addresses: made.map((w) => w.address),
@@ -112,7 +121,7 @@ module.exports = function walletRoutes(ctx) {
         .map((k) => String(k).trim())
         .filter(Boolean);
       if (!keys.length) throw badRequest('privateKeys is required');
-      assertBundleRoom(ks, role, keys.length);
+      assertRoom(ks, role, keys.length);
     } catch (err) {
       return next(asBadRequest(err));
     }
@@ -223,7 +232,8 @@ module.exports = function walletRoutes(ctx) {
     try {
       const body = req.body || {};
       if (body.confirm !== true) throw badRequest('backup requires { confirm: true }');
-      const own = new Set(['dev', 'bundle']);
+      const scope = scopeOf(body.scope);
+      const own = new Set(rolesOf(scope));
 
       const ks = keystoreFor(req.user.id);
       // The floor this never exports past. Everything below only narrows it.
@@ -239,34 +249,34 @@ module.exports = function walletRoutes(ctx) {
           ? all.filter((w) => w.role === role)
           : all;
 
-      const scope = requestedIds ? 'selected' : role || 'all';
-      console.warn(`[montra-launcher] KEYSTORE BACKUP EXPORTED (${scope}) — ${wallets.length} private keys`);
+      const what = requestedIds ? 'selected' : role || 'all';
+      console.warn(`[montra-launcher] KEYSTORE BACKUP EXPORTED (${what}) — ${wallets.length} private keys`);
       // The count and the scope, never the keys, and never an address this file
       // did not carry. An audit trail that is itself a copy of the keystore would
       // be worse than no audit trail.
       activityFor(req.user.id).record(
         'export',
-        `downloaded a backup of ${wallets.length} ${scope} private key(s)`,
-        { count: wallets.length, scope }
+        `downloaded a backup of ${wallets.length} ${what} private key(s)`,
+        { count: wallets.length, scope: what }
       );
       res.json({
         exportedAt: new Date().toISOString(),
         chainId: ctx.config.chainId,
         count: wallets.length,
-        scope,
+        scope: what,
         // Said in the file itself, because a backup outlives the session that
         // produced it and the person opening it months later has no way to tell a
         // whole-keystore file from a hand-picked one by looking at the keys.
         note:
-          scope === 'selected'
+          what === 'selected'
             ? `Selected export — ${wallets.length} of ${all.length} wallet(s), the rows ticked in the console. The rest are NOT in this file.`
             : role
               ? `Per-tier export — the ${wallets.length} ${role} wallet(s) only. Other wallets are NOT in this file.`
-              : 'Every wallet — the dev wallet and the bundle wallets.',
+              : `Every wallet — the ${rolesOf(scope)[0]} wallet and the ${rolesOf(scope)[1]} wallets.`,
         warning:
           'These private keys control real funds. Anyone holding this file can spend every wallet in it. ' +
           'Store it offline. There are no mnemonics: the keystore holds private keys only. ' +
-          "It holds this account's dev and bundle wallets only.",
+          `It holds this account's ${rolesOf(scope)[0]} and ${rolesOf(scope)[1]} wallets only.`,
         wallets,
       });
     } catch (err) {
