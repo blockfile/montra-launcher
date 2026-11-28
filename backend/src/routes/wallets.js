@@ -58,7 +58,12 @@ module.exports = function walletRoutes(ctx) {
   router.get('/wallets', requireApiKey, async (req, res, next) => {
     try {
       const ks = keystoreFor(req.user.id);
-      const scope = scopeOf(req.query && req.query.scope);
+      let scope;
+      try {
+        scope = scopeOf(req.query && req.query.scope);
+      } catch (e) {
+        return next(e); // already status 400
+      }
       // Only this scope's wallets: balances are read for them and nothing else.
       const all = ks.list().filter((w) => w.role === scope.source || w.role === scope.targets);
       const q = req.query || {};
@@ -85,7 +90,7 @@ module.exports = function walletRoutes(ctx) {
         wallets: all.filter((w) => w.role === scope.targets).map(view),
       });
     } catch (err) {
-      next(asBadRequest(err));
+      next(err);
     }
   });
 
@@ -257,13 +262,14 @@ module.exports = function walletRoutes(ctx) {
       activityFor(req.user.id).record(
         'export',
         `downloaded a backup of ${wallets.length} ${what} private key(s)`,
-        { count: wallets.length, scope: what }
+        { count: wallets.length, scope: what, walletScope: scope.name }
       );
       res.json({
         exportedAt: new Date().toISOString(),
         chainId: ctx.config.chainId,
         count: wallets.length,
         scope: what,
+        walletScope: scope.name, // which wallets: launch (dev + bundle) or transfer (source + dest)
         // Said in the file itself, because a backup outlives the session that
         // produced it and the person opening it months later has no way to tell a
         // whole-keystore file from a hand-picked one by looking at the keys.

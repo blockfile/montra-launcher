@@ -149,16 +149,34 @@ test('backup is scoped: transfer exports source + dest only, none exports dev + 
     assert.equal(r.status, 200);
     let body = await r.json();
     assert.equal(body.count, 4);
+    assert.equal(body.walletScope, 'transfer');
     assert.deepEqual([...new Set(body.wallets.map((w) => w.role))].sort(), ['dest', 'source']);
 
     r = await post(base, '/api/wallets/backup', { confirm: true });
     body = await r.json();
     assert.equal(body.count, 3);
+    assert.equal(body.walletScope, 'launch');
     assert.deepEqual([...new Set(body.wallets.map((w) => w.role))].sort(), ['bundle', 'dev']);
 
     r = await post(base, '/api/wallets/backup', { confirm: true, scope: 'transfer', role: 'dev' });
     assert.equal(r.status, 400);
     r = await post(base, '/api/wallets/backup', { confirm: true, scope: 'nope' });
     assert.equal(r.status, 400);
+  });
+});
+
+test('an RPC failure on GET /wallets is not a 400; a bad scope still is', async () => {
+  seed();
+  const ctx = ctxWith();
+  ctx.read = fakeRpc({
+    eth_getBalance: () => {
+      throw new Error('rpc down');
+    },
+  });
+  await withServer(ctx, async (base) => {
+    const r = await get(base, '/api/wallets');
+    assert.notEqual(r.status, 400);
+    assert.equal(r.status, 500);
+    assert.equal((await get(base, '/api/wallets?scope=nope')).status, 400);
   });
 });
