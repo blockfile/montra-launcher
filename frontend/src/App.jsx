@@ -163,7 +163,7 @@ export default function App() {
               {PAGE_TITLE[page]}
               <span className="sub">
                 {page === 'transfer'
-                  ? 'move funds between the dev wallet and the bundle wallets'
+                  ? 'send from one source wallet to many destination wallets, and sweep back'
                   : 'the whole run: wallets, funding, launch, sell and sweep'}
               </span>
             </div>
