@@ -50,7 +50,8 @@
  * ── THE FIVE AMPLITUDES ARE A SHAPE LADDER ───────────────────────────────────
  *
  * "How loud is this?" was never the question the operator has — "what happens
- * if I am wrong?" is. A terminal has no shadow, gradient or radius; its only
+ * if I am wrong?" is. There is no shadow or gradient, and every tier has the
+ * same corner radius; its only
  * emphasis primitives are fill, outline and bare text, and the five tiers map
  * onto them without arbitrariness, so consequence is a SHAPE before it is a
  * colour:
@@ -1068,7 +1069,7 @@ input[placeholder^='0x'],
 }
 
 /* ── THE AMPLITUDE LADDER ─────────────────────────────────────────────────
-   A terminal has no shadow, gradient or radius. Its only emphasis primitives
+   No shadow, no gradient, and one corner radius for every tier. Its only emphasis primitives
    are FILL, OUTLINE and BARE TEXT, and the five tiers map onto them without
    arbitrariness, so "what happens if I am wrong?" is answered by the SHAPE of
    a control before its hue is processed at all:
@@ -1610,8 +1611,8 @@ section > h2 .chip svg {
   background: var(--jade-fill);
   border-color: var(--jade-fill);
 }
-/* The readout is threaded onto the same spine but is not one of the six, so it
-   gets a mark instead of a number and never takes a state colour. */
+/* An unnumbered panel (a Transfer-view operation, or the balances) is threaded
+   onto the same spine, so it gets a mark instead of a number. */
 .node-dot {
   width: 5px;
   height: 5px;
@@ -1682,8 +1683,8 @@ section > h2 .chip svg {
 }
 
 /* The hairline down to the next step: it leaves this pane at its bottom edge
-   and lands on the next pane's top edge, so the six panes read as one
-   continuous procedure rather than as six windows that happen to be stacked.
+   and lands on the next pane's top edge, so the seven panes read as one
+   continuous procedure rather than as seven windows that happen to be stacked.
 
    IT EXISTS ONLY IN THE GAP. Started at the underside of the title band it ran
    the whole interior height of the pane — a second 2px --rule-strong vertical
@@ -1759,7 +1760,7 @@ section > h2 .chip svg {
    an operator navigates six panes by was the same weight of voice as the labels
    inside them. It takes --t-fig now — a 7px jump, the biggest single step this
    scale offers below the reserved --t-hero — so a glance down the console lands
-   on the six titles first and everything inside a pane is subordinate to the
+   on the step titles first and everything inside a pane is subordinate to the
    title above it.
 
    WEIGHT 500, NOT --t-fig's 700. The one-figure rule reserves --t-fig for the

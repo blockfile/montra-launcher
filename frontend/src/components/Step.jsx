@@ -1,8 +1,8 @@
 import { useEffect, useRef } from 'react';
 // `m`, not `motion`. The full motion component bundles every feature whether or
 // not the page uses it; `m` carries none and takes them from the LazyMotion
-// provider in App, which declares exactly the one set this console needs. It is
-// the difference between about 130 kB of animation library and about 60.
+// provider in App, which declares exactly the one set this console needs
+// (domAnimation: two keyframe/transform animations, no layout or drag).
 import { m, useAnimationControls } from 'framer-motion';
 import { LuCheck } from 'react-icons/lu';
 
@@ -55,7 +55,7 @@ export function Node({ n, state, small = false }) {
 
   return (
     <m.span className={`node is-${state}${small ? ' is-small' : ''}`} animate={controls}>
-      {/* The readout is part of the run but is not one of the six, so it is
+      {/* An unnumbered panel (a Transfer-view operation, or the balances) is
           given a node without a number rather than a number nobody asked for. */}
       {n == null ? <span className="node-dot" /> : n}
     </m.span>

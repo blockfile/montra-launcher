@@ -1,4 +1,4 @@
-// A panel that is not one of the six steps: the launch history, and anything
+// A panel that is not one of the seven steps: the launch history, and anything
 // else that records rather than acts. Numbered stations of the sequence use
 // Step.jsx instead, which draws the spine and the state with them.
 export default function Section({ title, children }) {

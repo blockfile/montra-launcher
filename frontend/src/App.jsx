@@ -35,8 +35,8 @@ function savedPage() {
  * Step.jsx, the done-flash (a keyframe started through useAnimationControls)
  * and the rail fill (a scaleY). Neither uses layout animation or drag, which
  * are what domMax adds. Everything on the page is legible without a single
- * frame of movement, and reducedMotion="user" switches it all off when the
- * operating system asks.
+ * frame of movement; reducedMotion="user" stops the transforms (the rail fill)
+ * when the operating system asks, and leaves only the brief done-flash fade.
  */
 const animation = domAnimation;
 
