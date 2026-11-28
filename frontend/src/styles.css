@@ -850,6 +850,30 @@ section > h2 > button.link {
 .row + .row {
   margin-top: var(--s3);
 }
+/* ONE GAP BETWEEN BLOCKS IN A PANE BODY. A body is a stack of blocks — control
+   rows, the stat strip, the form grid, tables, wide field groups — and the gap
+   between two of them is --s3: the one .row + .row and .table-scroll's top
+   margin already use, and the launch form's grid gap. It existed only for
+   those pairs, so every other pairing sat flush at 0px: the dev wallet's HYPE
+   strip under its buttons, each "Sending …" / Amount / Slippage row under its
+   table, the Market row under the logo field, "Creator's first buy" between
+   the fee route and the wallet buys. The margin is on the later block only, so
+   it collapses against anything larger above it (the lede's --s5, the band's
+   --s4) instead of adding to it. */
+.row + .stats,
+.table-scroll + .row,
+.grid + .row,
+.wide + .row,
+.row + .wide {
+  margin-top: var(--s3);
+}
+/* A wide field group's caption (Fee route, Wallet buys) sits over its controls
+   the way a field label sits over its input: a block, --s1 above them, as the
+   `label` rule's gap does. Inline, it left a 3px line-box remainder instead. */
+.wide > .ctl-label {
+  display: block;
+  margin-bottom: var(--s1);
+}
 /* A separator between a group of controls and a trailing one — but a BOUNDED
    one. Left to grow freely (flex: 1) on a wide card it strands the trailing
    control against the far edge and opens a canyon of dead space down the middle
