@@ -371,3 +371,36 @@ test('a job whose wallet was deleted: the 409 names the wallet id and the restor
     assert.deepEqual(ctx.sends.map((s) => [s.from, s.to]), [[SRC.address, D[0].address]]);
   });
 });
+
+test('pin: a scopeless (launch) fund job whose saved target is a DEST wallet is refused on resume: 409, nothing signed, nothing locked', async () => {
+  const { D } = seed();
+  const ctx = makeCtx();
+  const job = failedJob(ctx, 'fund', { quote: HYPE0, mode: 'exact', approveQuote: false, targets: [{ walletId: D[0].id, address: D[0].address, hypeWei: '1000', quoteWei: '0' }] });
+  assert.equal(job.data.scope, undefined);
+  await withServer(ctx, async (base) => {
+    const r = await post(base, `/api/transfer/fund/${job.id}/resume`, {});
+    assert.equal(r.status, 409);
+    const msg = (await r.json()).error;
+    assert.ok(msg.includes(D[0].id), msg);
+    assert.match(msg, /dest wallet, not one of your bundle wallets/);
+    assert.equal(ctx.sends.length, 0);
+    assert.equal(ctx.starts.length, 0);
+    assert.equal(ctx.runner.isRunning(job.id), false); // the runner holds no lock for it
+    assert.equal(ctx.jobs.get('default', job.id).status, 'failed');
+  });
+});
+
+test('pin: a scopeless (launch) sweep job naming a DEST wallet is refused on resume: 409, nothing signed, nothing locked', async () => {
+  const { D } = seed();
+  const ctx = makeCtx();
+  const job = failedJob(ctx, 'sweep', { walletIds: [D[0].id], tokens: [] });
+  assert.equal(job.data.scope, undefined);
+  await withServer(ctx, async (base) => {
+    const r = await post(base, `/api/transfer/sweep/${job.id}/resume`, {});
+    assert.equal(r.status, 409);
+    assert.ok((await r.json()).error.includes(D[0].id));
+    assert.equal(ctx.sends.length, 0);
+    assert.equal(ctx.starts.length, 0);
+    assert.equal(ctx.jobs.get('default', job.id).status, 'failed');
+  });
+});

@@ -165,6 +165,42 @@ test('backup is scoped: transfer exports source + dest only, none exports dev + 
   });
 });
 
+test('pin: a backup never crosses scopes, by ids or by role', async () => {
+  const ks = seed();
+  const [dev] = ids(ks, 'dev');
+  const [bundle] = ids(ks, 'bundle');
+  const [source] = ids(ks, 'source');
+  const [dest] = ids(ks, 'dest');
+  const warn = console.warn;
+  console.warn = () => {};
+  try {
+    await withServer(ctxWith(), async (base) => {
+      // The transfer wallets' ids, asked for on the launch scope: the floor drops them all.
+      let r = await post(base, '/api/wallets/backup', { confirm: true, scope: 'launch', walletIds: [source, dest] });
+      assert.equal(r.status, 200);
+      let body = await r.json();
+      assert.equal(body.count, 0);
+      assert.deepEqual(body.wallets, []);
+      assert.equal(body.walletScope, 'launch');
+
+      // And the other way round.
+      r = await post(base, '/api/wallets/backup', { confirm: true, scope: 'transfer', walletIds: [dev, bundle] });
+      assert.equal(r.status, 200);
+      body = await r.json();
+      assert.equal(body.count, 0);
+      assert.deepEqual(body.wallets, []);
+      assert.equal(body.walletScope, 'transfer');
+
+      // A transfer role on the launch scope is refused outright.
+      r = await post(base, '/api/wallets/backup', { confirm: true, scope: 'launch', role: 'dest' });
+      assert.equal(r.status, 400);
+      assert.match((await r.json()).error, /role must be one of dev, bundle/);
+    });
+  } finally {
+    console.warn = warn;
+  }
+});
+
 test("a full backup's note names the other tab's wallets as NOT in the file, in the dialog's words", async () => {
   seed();
   await withServer(ctxWith(), async (base) => {
