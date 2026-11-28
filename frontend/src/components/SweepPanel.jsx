@@ -9,29 +9,50 @@ import JobTable from './JobTable.jsx';
 import { usePollJob } from '../lib/usePollJob.js';
 import { loadId, saveId } from '../lib/savedJob.js';
 import { shortAddress } from '../format.js';
+import { scopeOf } from '../lib/scopes.js';
 
 const { isAddress } = units;
-const JOB_KEY = 'montra-launcher.sweepJob';
 const RESUMABLE = new Set(['planned', 'failed', 'stopped', 'needs-reconcile']);
+
+// Every sentence that differs by scope lives here; the JSX only reads it.
+const COPY = {
+  launch: {
+    lede: 'Tokens first, then HYPE down to about zero, back to the dev wallet.',
+    empty: 'No bundle wallets to sweep.',
+    all: 'select every bundle wallet',
+    title: 'Sweep back to the dev wallet?',
+    real: 'This moves real funds out of the selected wallets.',
+  },
+  transfer: {
+    lede: 'Any quote token first, then HYPE down to about zero, back to the source wallet.',
+    empty: 'No destination wallets to sweep.',
+    all: 'select every destination wallet',
+    title: 'Sweep back to the source wallet?',
+    real: 'This moves real funds out of the selected wallets.',
+  },
+};
 const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
 
 /**
  * Sweep the bundle wallets back to the dev wallet: tokens first, then HYPE down
  * to about zero. A server-held job, like the funding run.
  */
-export default function SweepPanel({ step, wallets, quote, token, tokenSymbol, dryRun, reload, report, nums = {} }) {
+export default function SweepPanel({ scope, step, wallets, quote, token, tokenSymbol, dryRun, reload, report, nums = {} }) {
+  const sc = scopeOf(scope);
+  const copy = COPY[sc.name];
+  const hasTokenOption = sc.name !== 'transfer';
   const erc20 = Boolean(quote && !quote.native);
   const [picked, setPicked] = useState(() => new Set());
   const [withToken, setWithToken] = useState(true);
   const [withQuote, setWithQuote] = useState(true);
-  const [jobId, setJobIdState] = useState(() => loadId(JOB_KEY));
+  const [jobId, setJobIdState] = useState(() => loadId(sc.jobKeys.sweep));
   const [busy, setBusy] = useState('');
   const [confirm, setConfirm] = useState(null);
   const [conflict, setConflict] = useState('');
 
   const setJobId = (id) => {
     setJobIdState(id);
-    saveId(JOB_KEY, id);
+    saveId(sc.jobKeys.sweep, id);
   };
 
   const job = usePollJob(api.sweepJob, jobId, { onGone: () => setJobId(null) });
@@ -59,11 +80,12 @@ export default function SweepPanel({ step, wallets, quote, token, tokenSymbol, d
     if (allBox.current) allBox.current.indeterminate = chosen.length > 0 && !allPicked;
   }, [chosen.length, allPicked]);
 
-  const tokenOk = Boolean(token) && isAddress(token);
+  const tokenOk = hasTokenOption && Boolean(token) && isAddress(token);
   const body = {
     walletIds: chosen.map((w) => w.id),
     ...(tokenOk && withToken ? { token } : {}),
     ...(erc20 && withQuote ? { quote: quote.address } : {}),
+    ...(sc.name === 'transfer' ? { scope: sc.name } : {}),
   };
 
   async function act(name, fn) {
@@ -121,10 +143,10 @@ export default function SweepPanel({ step, wallets, quote, token, tokenSymbol, d
 
   return (
     <Step {...step}>
-      <p className="lede">Tokens first, then HYPE down to about zero, back to the dev wallet.</p>
+      <p className="lede">{copy.lede}</p>
 
       {wallets.length === 0 ? (
-        <p className="hint">No bundle wallets to sweep.</p>
+        <p className="hint">{copy.empty}</p>
       ) : (
         <>
           <div className="table-scroll">
@@ -136,7 +158,7 @@ export default function SweepPanel({ step, wallets, quote, token, tokenSymbol, d
                       ref={allBox}
                       type="checkbox"
                       checked={allPicked}
-                      title="select every bundle wallet"
+                      title={copy.all}
                       onChange={(e) => setPicked(e.target.checked ? new Set(wallets.map((w) => w.id)) : new Set())}
                     />
                   </th>
@@ -177,22 +199,24 @@ export default function SweepPanel({ step, wallets, quote, token, tokenSymbol, d
             <button className="link" onClick={() => setPicked(new Set())}>
               none
             </button>
-            <label>
-              <input
-                type="checkbox"
-                checked={tokenOk && withToken}
-                disabled={!tokenOk}
-                onChange={(e) => setWithToken(e.target.checked)}
-              />{' '}
-              Include the token{tokenOk ? ` (${tokenSymbol || shortAddress(token)})` : ''}
-            </label>
+            {hasTokenOption && (
+              <label>
+                <input
+                  type="checkbox"
+                  checked={tokenOk && withToken}
+                  disabled={!tokenOk}
+                  onChange={(e) => setWithToken(e.target.checked)}
+                />{' '}
+                Include the token{tokenOk ? ` (${tokenSymbol || shortAddress(token)})` : ''}
+              </label>
+            )}
             {erc20 && (
               <label>
                 <input type="checkbox" checked={withQuote} onChange={(e) => setWithQuote(e.target.checked)} /> Include{' '}
                 {quote.symbol}
               </label>
             )}
-            {!tokenOk && (
+            {hasTokenOption && !tokenOk && (
               <span className="hint">set a token address in step {nums.wallets} on the Launch tab to sweep it too</span>
             )}
           </div>
@@ -231,7 +255,7 @@ export default function SweepPanel({ step, wallets, quote, token, tokenSymbol, d
 
       <Modal
         open={Boolean(confirm)}
-        title={confirm === 'resume' ? 'Resume the sweep?' : 'Sweep back to the dev wallet?'}
+        title={confirm === 'resume' ? 'Resume the sweep?' : copy.title}
         question={null}
         confirmLabel={confirm === 'resume' ? 'Resume sweep' : dryRun ? 'Sweep (dry run)' : 'Sweep'}
         onConfirm={() => {
@@ -262,8 +286,8 @@ export default function SweepPanel({ step, wallets, quote, token, tokenSymbol, d
             </>
           )}
         </div>
-        <p>Tokens first, then HYPE down to about zero, back to the dev wallet.</p>
-        {!dryRun && <p>This moves real funds out of the selected wallets.</p>}
+        <p>{copy.lede}</p>
+        {!dryRun && <p>{copy.real}</p>}
       </Modal>
     </Step>
   );

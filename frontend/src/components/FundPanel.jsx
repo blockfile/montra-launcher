@@ -10,10 +10,36 @@ import { usePollJob } from '../lib/usePollJob.js';
 import { fundRows, fundTotals, splitEvenly } from '../lib/fundPlan.js';
 import { fundKeys } from '../lib/stepCell.js';
 import { showUnits } from '../lib/amounts.js';
+import { scopeOf } from '../lib/scopes.js';
+import { sendSummary } from '../lib/sendSummary.js';
+import { toBaseUnits } from '../lib/rowAmounts.js';
 import { loadId, saveId } from '../lib/savedJob.js';
 
 const { parseUnits, formatUnits } = units;
-const JOB_KEY = 'montra-launcher.fundJob';
+
+// Every sentence that differs by scope lives here; the JSX only reads it.
+const COPY = {
+  launch: {
+    lede: 'Fund the bundle wallets straight from the dev wallet. The sends go out one at a time as a job: it can be stopped, and resumed without paying anyone twice.',
+    empty: (nums) => `Generate bundle wallets in step ${nums.wallets} on the Launch tab first.`,
+    sourceOf: "of the dev wallet's",
+    shortIn: 'in the dev wallet. Deposit more, or lower the amounts.',
+    budget: 'Dev wallet',
+    title: 'Fund the bundle wallets?',
+    real: 'This sends real funds from the dev wallet.',
+    shortTitle: 'The dev wallet is short',
+  },
+  transfer: {
+    lede: 'Send from the source wallet to the destination wallets. The sends go out one at a time as a job: it can be stopped, and resumed without paying anyone twice.',
+    empty: () => 'Add destination wallets above first.',
+    sourceOf: "of the source wallet's",
+    shortIn: 'in the source wallet. Deposit more, or lower the amounts.',
+    budget: 'Source wallet',
+    title: 'Send to the destination wallets?',
+    real: 'This sends real funds from the source wallet.',
+    shortTitle: 'The source wallet is short',
+  },
+};
 
 // A job in one of these states can be resumed; a running one can only be stopped.
 const RESUMABLE = new Set(['planned', 'failed', 'stopped', 'needs-reconcile']);
@@ -27,7 +53,9 @@ const big = (wei) => BigInt(wei || 0);
  * Exact sends precisely what each row says. Top up sends only the difference
  * between the row and what the wallet already holds, worked out on the server.
  */
-export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, report, nums = {} }) {
+export default function FundPanel({ scope, step, dev, wallets, quote, dryRun, reload, report, nums = {} }) {
+  const sc = scopeOf(scope);
+  const copy = COPY[sc.name];
   const erc20 = Boolean(quote && !quote.native);
   const decimals = quote ? quote.decimals : 18;
   const symbol = quote ? quote.symbol : 'HYPE';
@@ -37,7 +65,7 @@ export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, r
   const [quoteTotal, setQuoteTotal] = useState('');
   const [mode, setMode] = useState('exact');
   const [approveQuote, setApproveQuote] = useState(true);
-  const [jobId, setJobIdState] = useState(() => loadId(JOB_KEY));
+  const [jobId, setJobIdState] = useState(() => loadId(sc.jobKeys.fund));
   const [busy, setBusy] = useState('');
   const [confirm, setConfirm] = useState(null); // 'start' | 'resume'
   const [conflict, setConflict] = useState('');
@@ -45,7 +73,7 @@ export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, r
 
   const setJobId = (id) => {
     setJobIdState(id);
-    saveId(JOB_KEY, id);
+    saveId(sc.jobKeys.fund, id);
   };
 
   const job = usePollJob(api.fundJob, jobId, { onGone: () => setJobId(null) });
@@ -57,11 +85,11 @@ export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, r
     // The route reads the dev wallet's sends, so there is nothing to ask before it exists.
     if (!hasDev) return setBudget(null);
     try {
-      setBudget(await api.budget());
+      setBudget(await api.budget(sc.name));
     } catch {
       setBudget(null);
     }
-  }, [hasDev]);
+  }, [hasDev, sc.name]);
   // Re-read when a job changes state: its mined sends count against the limit.
   useEffect(() => {
     loadBudget();
@@ -119,6 +147,12 @@ export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, r
   const shortQuote = erc20 && plan.needQuote > devQuote ? plan.needQuote - devQuote : 0n;
   const short = shortHype > 0n || shortQuote > 0n;
 
+  // The From → To line: what the rows say, before gas, weighed against the source.
+  const hypeInputs = wallets.map((w) => (entries[w.id] && entries[w.id].hype) || '');
+  const quoteInputs = wallets.map((w) => (entries[w.id] && entries[w.id].quote) || '');
+  const route = sendSummary({ sourceHype: dev && dev.hype, amounts: toBaseUnits(hypeInputs, 18) });
+  const quoteRoute = sendSummary({ sourceHype: dev && dev.quote, amounts: toBaseUnits(quoteInputs, decimals) });
+
   function split(column) {
     const total = column === 'hype' ? hypeTotal : quoteTotal;
     try {
@@ -154,8 +188,9 @@ export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, r
       const out = await api.fund({
         quote: quote ? quote.address : undefined,
         mode,
-        approveQuote: erc20 ? approveQuote : false,
+        approveQuote: erc20 && sc.approvesRouter ? approveQuote : false,
         targets: plan.targets,
+        ...(sc.name === 'transfer' ? { scope: sc.name } : {}),
       });
       setJobId(out.job.id);
       report(dryRun ? 'dry-run fund job started' : 'fund job started');
@@ -197,17 +232,14 @@ export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, r
 
   const nothing = plan.targets.length === 0;
   const blocked = !dev || nothing || Boolean(plan.error) || running;
-  const budgetLine = budget ? `Dev wallet: ${budget.used} of ${budget.limit} non-trade sends used in 24 h` : null;
+  const budgetLine = budget ? `${copy.budget}: ${budget.used} of ${budget.limit} non-trade sends used in 24 h` : null;
 
   return (
     <Step {...step}>
-      <p className="lede">
-        Fund the bundle wallets straight from the dev wallet. The sends go out one at a time as a job: it can be stopped,
-        and resumed without paying anyone twice.
-      </p>
+      <p className="lede">{copy.lede}</p>
 
       {wallets.length === 0 ? (
-        <p className="hint">Generate bundle wallets in step {nums.wallets} on the Launch tab first.</p>
+        <p className="hint">{copy.empty(nums)}</p>
       ) : (
         <>
           <div className="row">
@@ -248,6 +280,34 @@ export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, r
               </>
             )}
           </div>
+
+          {dev && (
+            <p className="hint fund-route">
+              From <Address value={dev.address} /> · <span className="mono">{showUnits(dev.hype)}</span> HYPE →{' '}
+              <span className="mono">{route.recipients}</span> of <span className="num">{route.of}</span> wallets ·{' '}
+              <span className={`mono${route.short > 0n ? ' bal partial' : ''}`}>{formatUnits(route.totalWei, 18, 6)} HYPE</span>
+              {erc20 && (
+                <>
+                  {' '}
+                  + <span className={`mono${quoteRoute.short > 0n ? ' bal partial' : ''}`}>{formatUnits(quoteRoute.totalWei, decimals, 6)} {symbol}</span>
+                </>
+              )}{' '}
+              (plus gas)
+              {route.unread && ' — source balance unread'}
+              {route.short > 0n && (
+                <>
+                  {' '}
+                  — <span className="mono">{formatUnits(route.short, 18, 6)} HYPE</span> more than the source holds
+                </>
+              )}
+              {quoteRoute.short > 0n && (
+                <>
+                  {' '}
+                  — <span className="mono">{formatUnits(quoteRoute.short, decimals, 6)} {symbol}</span> more than the source holds
+                </>
+              )}
+            </p>
+          )}
 
           <div className="table-scroll">
             <table className="wallet-list">
@@ -300,7 +360,7 @@ export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, r
             </table>
           </div>
 
-          {erc20 && (
+          {erc20 && sc.approvesRouter && (
             <div className="row">
               <label>
                 <input type="checkbox" checked={approveQuote} onChange={(e) => setApproveQuote(e.target.checked)} /> Approve
@@ -327,7 +387,7 @@ export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, r
                   {dev && (
                     <>
                       {' '}
-                      of the dev wallet's {showUnits(dev.hype)} HYPE{erc20 ? ` and ${showUnits(dev.quote, decimals)} ${symbol}` : ''}
+                      {copy.sourceOf} {showUnits(dev.hype)} HYPE{erc20 ? ` and ${showUnits(dev.quote, decimals)} ${symbol}` : ''}
                     </>
                   )}
                   , before gas.
@@ -339,8 +399,7 @@ export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, r
             <p className="job-total short" role="alert">
               Short by {shortHype > 0n ? `${formatUnits(shortHype, 18, 6)} HYPE` : ''}
               {shortHype > 0n && shortQuote > 0n ? ' and ' : ''}
-              {shortQuote > 0n ? `${formatUnits(shortQuote, decimals, 6)} ${symbol}` : ''} in the dev wallet. Deposit more, or
-              lower the amounts.
+              {shortQuote > 0n ? `${formatUnits(shortQuote, decimals, 6)} ${symbol}` : ''} {copy.shortIn}
             </p>
           )}
           {budgetLine && <p className="hint">{budgetLine}</p>}
@@ -379,7 +438,7 @@ export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, r
 
       <Modal
         open={Boolean(confirm)}
-        title={confirm === 'resume' ? 'Resume the fund job?' : 'Fund the bundle wallets?'}
+        title={confirm === 'resume' ? 'Resume the fund job?' : copy.title}
         question={null}
         confirmLabel={confirm === 'resume' ? 'Resume funding' : dryRun ? 'Start (dry run)' : 'Start funding'}
         onConfirm={() => {
@@ -404,17 +463,17 @@ export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, r
               <Fact label="Mode">{mode === 'topup' ? 'Top up to (sends the difference)' : 'Exact'}</Fact>
               <Fact label="HYPE">{formatUnits(plan.needHype, 18, 6)}</Fact>
               {erc20 && <Fact label={symbol}>{formatUnits(plan.needQuote, decimals, 6)}</Fact>}
-              {erc20 && <Fact label="Approvals">{approveQuote ? 'yes' : 'no'}</Fact>}
+              {erc20 && sc.approvesRouter && <Fact label="Approvals">{approveQuote ? 'yes' : 'no'}</Fact>}
               <Fact label="From" mono>
                 {dev && dev.address}
               </Fact>
             </>
           )}
         </div>
-        {!dryRun && <p>This sends real funds from the dev wallet.</p>}
+        {!dryRun && <p>{copy.real}</p>}
         {short && (
           <div className="notice warn">
-            <h3>The dev wallet is short</h3>
+            <h3>{copy.shortTitle}</h3>
             <ul>
               <li>Some of these sends will be refused for lack of funds.</li>
             </ul>
