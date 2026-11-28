@@ -5,7 +5,14 @@ import assert from 'node:assert/strict';
 // file HOLDS (backend/src/routes/wallets.js), but a dialog that names the wrong
 // count on a key export is its own hazard: the operator's only check is the
 // number they read before typing EXPORT.
-import { backupFileName, resolveBackupScope, tabWallets, tierWord } from './backupScope.js';
+import {
+  assertBackupScope,
+  backupFileName,
+  checkBackupScope,
+  resolveBackupScope,
+  tabWallets,
+  tierWord,
+} from './backupScope.js';
 
 // The list as GET /wallets returns it, plus two roles no Montra keystore holds.
 const ALL = [
@@ -20,18 +27,18 @@ const ALL = [
 const ids = (list) => list.map((w) => w.id).sort();
 
 test('a backup covers the dev and bundle wallets only', () => {
-  const { kind, wallets, tabCount } = resolveBackupScope(ALL);
+  const { kind, wallets, tabCount } = resolveBackupScope(ALL, { scope: 'launch' });
   assert.equal(kind, 'all');
   assert.deepEqual(ids(wallets), ['1', '2', '3', '4']);
   assert.equal(tabCount, 4);
 });
 
 test('a role scope is one tier: the bundle without the dev wallet, and vice versa', () => {
-  const bundleOnly = resolveBackupScope(ALL, { role: 'bundle' });
+  const bundleOnly = resolveBackupScope(ALL, { scope: 'launch', role: 'bundle' });
   assert.equal(bundleOnly.kind, 'role');
   assert.deepEqual(ids(bundleOnly.wallets), ['2', '3', '4']);
 
-  const devOnly = resolveBackupScope(ALL, { role: 'dev' });
+  const devOnly = resolveBackupScope(ALL, { scope: 'launch', role: 'dev' });
   assert.deepEqual(ids(devOnly.wallets), ['1']);
 
   // The total rides along either way, so a filtered dialog can say "N of M".
@@ -41,36 +48,36 @@ test('a role scope is one tier: the bundle without the dev wallet, and vice vers
 
 test('a role the console does not own resolves to nothing', () => {
   for (const role of ['legacy', 'other']) {
-    assert.deepEqual(resolveBackupScope(ALL, { role }).wallets, []);
+    assert.deepEqual(resolveBackupScope(ALL, { scope: 'launch', role }).wallets, []);
   }
 });
 
 test('a selection is exactly the ids ticked', () => {
-  const { kind, wallets } = resolveBackupScope(ALL, { walletIds: ['2', '4'] });
+  const { kind, wallets } = resolveBackupScope(ALL, { scope: 'launch', walletIds: ['2', '4'] });
   assert.equal(kind, 'selected');
   assert.deepEqual(ids(wallets), ['2', '4']);
 });
 
 test('a selection can never widen past the floor, even when a foreign id is named', () => {
-  const { wallets } = resolveBackupScope(ALL, { walletIds: ['2', '5', '6'] });
+  const { wallets } = resolveBackupScope(ALL, { scope: 'launch', walletIds: ['2', '5', '6'] });
   assert.deepEqual(ids(wallets), ['2'], 'the floor filter runs first');
 });
 
 test('an empty selection is empty, not everything', () => {
   // The failure mode worth naming: treating [] as "no filter" is how "export the
   // 0 wallets I ticked" becomes "export every wallet".
-  assert.deepEqual(resolveBackupScope(ALL, { walletIds: [] }).wallets, []);
+  assert.deepEqual(resolveBackupScope(ALL, { scope: 'launch', walletIds: [] }).wallets, []);
 });
 
 test('walletIds wins over role, so the two narrowings can never compound wrongly', () => {
-  const { kind, wallets } = resolveBackupScope(ALL, { role: 'dev', walletIds: ['3'] });
+  const { kind, wallets } = resolveBackupScope(ALL, { scope: 'launch', role: 'dev', walletIds: ['3'] });
   assert.equal(kind, 'selected');
   assert.deepEqual(ids(wallets), ['3']);
 });
 
 test('tabWallets and tierWord', () => {
-  assert.equal(tabWallets(ALL).length, 4);
-  assert.equal(tabWallets([]).length, 0);
+  assert.equal(tabWallets(ALL, 'launch').length, 4);
+  assert.equal(tabWallets([], 'launch').length, 0);
   assert.equal(tierWord('bundle'), 'bundle');
   assert.equal(tierWord('dev'), 'dev');
 });
@@ -88,7 +95,6 @@ const TRANSFER_ALL = [
 test('the transfer scope covers source and dest only', () => {
   assert.deepEqual(ids(tabWallets(TRANSFER_ALL, 'transfer')), ['d1', 'd2', 's']);
   assert.deepEqual(ids(tabWallets(TRANSFER_ALL, 'launch')), ['1', '2']);
-  assert.deepEqual(ids(tabWallets(TRANSFER_ALL)), ['1', '2']);
   const all = resolveBackupScope(TRANSFER_ALL, { scope: 'transfer' });
   assert.deepEqual(ids(all.wallets), ['d1', 'd2', 's']);
   assert.equal(all.tabCount, 3);
@@ -98,6 +104,27 @@ test('a launch role on the transfer scope matches nothing, and ids cannot widen 
   assert.deepEqual(resolveBackupScope(TRANSFER_ALL, { scope: 'transfer', role: 'dev' }).wallets, []);
   assert.deepEqual(ids(resolveBackupScope(TRANSFER_ALL, { scope: 'transfer', role: 'dest' }).wallets), ['d1', 'd2']);
   assert.deepEqual(ids(resolveBackupScope(TRANSFER_ALL, { scope: 'transfer', walletIds: ['s', '1'] }).wallets), ['s']);
+});
+
+test('the key-export path requires an explicit, known scope', () => {
+  for (const bad of [undefined, null, '', 'Launch', 'both']) {
+    assert.throws(() => tabWallets(ALL, bad), /scope/, `tabWallets(${bad})`);
+    assert.throws(() => resolveBackupScope(ALL, { scope: bad }), /scope/, `resolve(${bad})`);
+    assert.throws(() => assertBackupScope(bad), /scope/);
+  }
+  assert.throws(() => resolveBackupScope(ALL), /scope/);
+  assert.throws(() => resolveBackupScope(ALL, { role: 'dev' }), /scope/);
+  assert.equal(assertBackupScope('launch'), 'launch');
+  assert.equal(assertBackupScope('transfer'), 'transfer');
+});
+
+test('a backup response is only accepted for the scope that was asked for', () => {
+  assert.doesNotThrow(() => checkBackupScope({ walletScope: 'transfer' }, 'transfer'));
+  assert.doesNotThrow(() => checkBackupScope({ walletScope: 'launch' }, 'launch'));
+  assert.throws(() => checkBackupScope({ walletScope: 'launch' }, 'transfer'), /scope/);
+  assert.throws(() => checkBackupScope({ walletScope: 'transfer' }, 'launch'), /scope/);
+  assert.throws(() => checkBackupScope({}, 'launch'), /scope/);
+  assert.throws(() => checkBackupScope(null, 'launch'), /scope/);
 });
 
 // The file's name: what it holds, counted.

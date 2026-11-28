@@ -6,6 +6,28 @@ import Modal, { Fact } from './Modal.jsx';
 import BackupControls from './BackupControls.jsx';
 import Address from './Address.jsx';
 import { showUnits, isPositive } from '../lib/amounts.js';
+import { scopeOf } from '../lib/scopes.js';
+
+// Per-scope wording. Launch strings are the console's original text, unchanged.
+const DEPOSIT =
+  'Fund this address on Elysium by depositing from a plain HyperEVM wallet (arrives in 6-44 s). Never deposit from a contract or a 7702-delegated wallet: the funds land at an address no key controls.';
+const COPY = {
+  launch: {
+    noun: 'dev',
+    lede: "The dev wallet signs the launch and makes the creator's first buy inside it. It also pays for everything else here (the launch fee, the funding run and the gas), so it is generated first and funded first.",
+    hint: 'it becomes the launch signer and the funding source',
+    needs:
+      'It needs the launch fee, the first buy, whatever the bundle wallets are funded with, and gas. Nothing in this console can fund it: every transfer here spends out of it.',
+    sibling: 'Selling uses the bundle wallets and never this one. A launched token sitting here has to be moved out the same way as the HYPE.',
+  },
+  transfer: {
+    noun: 'source',
+    lede: "The source wallet sends to every destination wallet and receives the sweep. It is separate from the Launch tab's dev wallet.",
+    hint: 'it becomes the sending wallet and the sweep destination',
+    needs: 'It needs whatever the destination wallets are funded with, plus gas.',
+    sibling: null,
+  },
+};
 
 /**
  * Step 1: the dev wallet.
@@ -19,7 +41,7 @@ import { showUnits, isPositive } from '../lib/amounts.js';
  * answer for every other wallet and no answer for this one: sweep moves funds
  * INTO it.
  */
-export default function DevWalletPanel({ step, dev, wallets, quote, explorer, reload, report }) {
+export default function DevWalletPanel({ scope = 'launch', step, dev, wallets, quote, explorer, reload, report }) {
   const [busy, setBusy] = useState('');
   const [showImport, setShowImport] = useState(false);
   const [key, setKey] = useState('');
@@ -27,6 +49,9 @@ export default function DevWalletPanel({ step, dev, wallets, quote, explorer, re
   // figures on screen are the ones the delete runs on.
   const [deleting, setDeleting] = useState(null);
   const erc20 = quote && !quote.native;
+  const sc = scopeOf(scope);
+  const copy = COPY[sc.name];
+  const noun = copy.noun;
 
   async function run(name, fn) {
     setBusy(name);
@@ -41,23 +66,23 @@ export default function DevWalletPanel({ step, dev, wallets, quote, explorer, re
   }
 
   const generate = () =>
-    run('dev', async () => {
-      await api.generate(1, 'dev', 'dev');
-      return 'dev wallet generated';
+    run(noun, async () => {
+      await api.generate(1, sc.source, sc.source);
+      return `${noun} wallet generated`;
     });
 
   const importKey = () =>
     run('import', async () => {
-      await api.importKeys([key.trim()], 'dev', 'dev');
+      await api.importKeys([key.trim()], sc.source, sc.source);
       setKey('');
       setShowImport(false);
-      return 'dev wallet imported';
+      return `${noun} wallet imported`;
     });
 
   const remove = (target) =>
     run('delete', async () => {
       await api.removeWallet(target.id);
-      return `dev wallet ${target.address} archived`;
+      return `${noun} wallet ${target.address} archived`;
     });
 
   const holdsFunds = isPositive(deleting?.hype) || isPositive(deleting?.quote);
@@ -65,27 +90,26 @@ export default function DevWalletPanel({ step, dev, wallets, quote, explorer, re
   return (
     <Step {...step}>
       <p className="lede">
-        The dev wallet signs the launch and makes the creator's first buy inside it. It also pays for everything else
-        here (the launch fee, the funding run and the gas), so it is generated first and funded first.
+        {copy.lede}
       </p>
 
       <div className="row">
         <Busy
           className="btn-primary"
-          busy={busy === 'dev'}
+          busy={busy === noun}
           disabled={Boolean(dev) || busy === 'delete'}
-          title={dev ? 'a dev wallet already exists' : ''}
+          title={dev ? `a ${noun} wallet already exists` : ''}
           onClick={generate}
         >
-          Generate dev wallet
+          Generate {noun} wallet
         </Busy>
         <button
           className="ghost"
           disabled={Boolean(dev) || busy === 'delete'}
-          title={dev ? 'a dev wallet already exists' : 'import an existing dev key'}
+          title={dev ? `a ${noun} wallet already exists` : `import an existing ${noun} key`}
           onClick={() => setShowImport((v) => !v)}
         >
-          Import dev key
+          Import {noun} key
         </button>
 
         {dev ? (
@@ -121,7 +145,7 @@ export default function DevWalletPanel({ step, dev, wallets, quote, explorer, re
           <input
             type="password"
             className="key-field"
-            placeholder="dev wallet private key"
+            placeholder={`${noun} wallet private key`}
             autoComplete="off"
             spellCheck="false"
             value={key}
@@ -130,23 +154,23 @@ export default function DevWalletPanel({ step, dev, wallets, quote, explorer, re
           <Busy busy={busy === 'import'} disabled={!key.trim()} onClick={importKey}>
             Import
           </Busy>
-          <span className="hint">it becomes the launch signer and the funding source</span>
+          <span className="hint">{copy.hint}</span>
         </div>
       )}
 
       {dev && (
         <div className="row">
-          <BackupControls wallets={wallets} report={report} />
-          <BackupControls wallets={wallets} role="dev" label="Export dev wallet" report={report} />
+          <BackupControls scope={sc.name} wallets={wallets} report={report} />
+          <BackupControls scope={sc.name} wallets={wallets} role={sc.source} label={`Export ${noun} wallet`} report={report} />
           <span className="spacer" />
           <Busy
             busy={busy === 'delete'}
             className="ghost"
-            disabled={busy === 'dev' || busy === 'import'}
-            title="delete the dev wallet: moves its key to the archive"
+            disabled={busy === noun || busy === 'import'}
+            title={`delete the ${noun} wallet: moves its key to the archive`}
             onClick={() => setDeleting(dev)}
           >
-            Delete dev wallet
+            Delete {noun} wallet
           </Busy>
         </div>
       )}
@@ -154,25 +178,21 @@ export default function DevWalletPanel({ step, dev, wallets, quote, explorer, re
       {/* The deposit rule is always shown. Plain when a wallet exists, a warning
           while there is none, since nothing here can fund it. */}
       <div className={dev ? 'notice' : 'notice warn'}>
-        <h3>{dev ? 'Funding the dev wallet' : 'The dev wallet does not exist yet'}</h3>
+        <h3>{dev ? `Funding the ${noun} wallet` : `The ${noun} wallet does not exist yet`}</h3>
         <ul>
           <li>
-            Fund this address on Elysium by depositing from a plain HyperEVM wallet (arrives in 6-44 s). Never deposit
-            from a contract or a 7702-delegated wallet: the funds land at an address no key controls.
+            {DEPOSIT}
           </li>
-          <li>
-            It needs the launch fee, the first buy, whatever the bundle wallets are funded with, and gas. Nothing in
-            this console can fund it: every transfer here spends out of it.
-          </li>
+          <li>{copy.needs}</li>
         </ul>
       </div>
 
       <Modal
         open={Boolean(deleting)}
         danger
-        title="Delete the dev wallet?"
+        title={`Delete the ${noun} wallet?`}
         question={null}
-        confirmLabel="Delete dev wallet"
+        confirmLabel={`Delete ${noun} wallet`}
         onConfirm={() => {
           const target = deleting;
           setDeleting(null);
@@ -184,7 +204,7 @@ export default function DevWalletPanel({ step, dev, wallets, quote, explorer, re
           <Fact label="Address" mono>
             {deleting?.address}
           </Fact>
-          <Fact label="Role">dev</Fact>
+          <Fact label="Role">{sc.source}</Fact>
           <Fact label="HYPE">{showUnits(deleting?.hype)}</Fact>
           {erc20 && <Fact label={quote.symbol}>{showUnits(deleting?.quote, quote.decimals)}</Fact>}
         </div>
@@ -216,10 +236,7 @@ export default function DevWalletPanel({ step, dev, wallets, quote, explorer, re
           </div>
         )}
 
-        <p className="hint">
-          Selling uses the bundle wallets and never this one. A launched token sitting here has to be moved out the same
-          way as the HYPE.
-        </p>
+        {copy.sibling && <p className="hint">{copy.sibling}</p>}
       </Modal>
     </Step>
   );

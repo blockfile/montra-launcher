@@ -12,8 +12,30 @@
 
 import { scopeOf } from '../lib/scopes.js';
 
+/**
+ * The key-export path never defaults its scope: a forgotten scope would put one
+ * tab's keys in a file while the dialog describes the other tab's.
+ */
+export function assertBackupScope(scope) {
+  if (scope !== 'launch' && scope !== 'transfer') {
+    throw new Error(`a key export needs a scope ('launch' or 'transfer'), got ${JSON.stringify(scope)}`);
+  }
+  return scope;
+}
+
+/** Throws unless the backend's answer is for the scope that was asked: the file must never hold the other scope's keys. */
+export function checkBackupScope(data, scope) {
+  assertBackupScope(scope);
+  if (data?.walletScope !== scope) {
+    throw new Error(
+      `the backup came back for the ${data?.walletScope ?? 'unknown'} scope, not ${scope}: nothing was saved`
+    );
+  }
+}
+
 /** Every wallet one scope owns: launch's dev and bundle wallets, or transfer's source and dest. */
-export function tabWallets(wallets, scope = 'launch') {
+export function tabWallets(wallets, scope) {
+  assertBackupScope(scope);
   const { source, targets } = scopeOf(scope);
   return (wallets || []).filter((w) => w?.role === source || w?.role === targets);
 }
@@ -30,7 +52,7 @@ export function tabWallets(wallets, scope = 'launch') {
  * Returns { kind, wallets, tabCount } — tabCount is the floor's size, so a
  * filtered dialog can say "N of M" without recomputing it.
  */
-export function resolveBackupScope(wallets, { role = null, walletIds = null, scope = 'launch' } = {}) {
+export function resolveBackupScope(wallets, { scope, role = null, walletIds = null } = {}) {
   const tab = tabWallets(wallets, scope);
   if (Array.isArray(walletIds)) {
     const wanted = new Set(walletIds.map(String));

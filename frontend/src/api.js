@@ -1,4 +1,4 @@
-import { backupFileName } from './components/backupScope.js';
+import { assertBackupScope, backupFileName, checkBackupScope } from './components/backupScope.js';
 import { buildXlsx, XLSX_MIME } from './components/xlsx.js';
 
 // The API key lives in module scope for the life of the tab, mirrored into
@@ -182,13 +182,17 @@ export const jobs = ({ type, limit } = {}) => api(`/jobs${qs({ type, limit })}`)
  * anything rendered on screen can be screenshotted, shoulder-surfed, or left
  * open in a tab.
  */
-export async function downloadBackup({ role = null, walletIds = null, format = 'json' } = {}) {
+export async function downloadBackup({ scope, role = null, walletIds = null, format = 'json' } = {}) {
+  // Required, never defaulted: this path hands over private keys.
+  if (scope !== 'launch' && scope !== 'transfer') throw new Error('downloadBackup needs a scope');
+  assertBackupScope(scope);
   const ids = Array.isArray(walletIds) && walletIds.length ? walletIds : null;
-  const payload = {};
+  const payload = { scope };
   if (ids) payload.walletIds = ids;
   else if (role) payload.role = role;
 
   const data = await backup(payload);
+  checkBackupScope(data, scope);
 
   const body =
     format === 'xlsx'

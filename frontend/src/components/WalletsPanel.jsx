@@ -6,6 +6,7 @@ import Address from './Address.jsx';
 import Modal, { Fact } from './Modal.jsx';
 import BackupControls from './BackupControls.jsx';
 import { showUnits, isPositive } from '../lib/amounts.js';
+import { scopeOf } from '../lib/scopes.js';
 
 /**
  * Step 2: the bundle wallets.
@@ -16,6 +17,7 @@ import { showUnits, isPositive } from '../lib/amounts.js';
  * The token column appears once a token address is set.
  */
 export default function WalletsPanel({
+  scope = 'launch',
   step,
   wallets,
   allWallets,
@@ -32,7 +34,13 @@ export default function WalletsPanel({
   const [showImport, setShowImport] = useState(false);
   const [keys, setKeys] = useState('');
   // The label the next generated or imported wallets are given.
-  const [labelText, setLabelText] = useState('bundle');
+  const sc = scopeOf(scope);
+  const transfer = sc.name === 'transfer';
+  const role = sc.targets;
+  const defaultLabel = role === 'dest' ? 'dest' : 'bundle';
+  // 'bundle wallets' on launch, 'destination wallets' on transfer.
+  const noun = transfer ? 'destination' : 'bundle';
+  const [labelText, setLabelText] = useState(defaultLabel);
   const [busy, setBusy] = useState('');
   // Ticked wallet ids. Only ever bundle wallets reach a delete.
   const [picked, setPicked] = useState(() => new Set());
@@ -41,7 +49,7 @@ export default function WalletsPanel({
   const [now, setNow] = useState('');
   const [outcome, setOutcome] = useState(null);
   const erc20 = quote && !quote.native;
-  const hasToken = Boolean(token);
+  const hasToken = !transfer && Boolean(token);
 
   async function act(name, fn) {
     setBusy(name);
@@ -122,13 +130,19 @@ export default function WalletsPanel({
   return (
     <Step {...step}>
       <p className="lede">
-        Each bundle wallet buys after the launch lands, one at a time, behind the creator's first buy. This table is where
-        the run is sized: fund them in step {nums.fund}, give each a buy amount in step {nums.launch}.
+        {transfer ? (
+          "Destination wallets receive the send and are swept back to the source. They are separate from the Launch tab's bundle wallets."
+        ) : (
+          <>
+            Each bundle wallet buys after the launch lands, one at a time, behind the creator's first buy. This table is
+            where the run is sized: fund them in step {nums.fund}, give each a buy amount in step {nums.launch}.
+          </>
+        )}
       </p>
 
       <div className="stats">
         <div className="stat">
-          <span>Bundle wallets</span>
+          <span>{transfer ? 'Destination wallets' : 'Bundle wallets'}</span>
           <b>
             {wallets.length} <span className="stat-of">/ {maxWallets}</span>
           </b>
@@ -152,12 +166,12 @@ export default function WalletsPanel({
           onClick={() =>
             act('bundle', async () => {
               const n = Math.min(Math.max(1, Math.floor(Number(count) || 1)), bundleRoom);
-              await api.generate(n, labelText.trim() || 'bundle', 'bundle');
-              return `${n} bundle wallet(s) generated`;
+              await api.generate(n, labelText.trim() || defaultLabel, role);
+              return `${n} ${noun} wallet(s) generated`;
             })
           }
         >
-          Generate bundle wallets
+          Generate {noun} wallets
         </Busy>
         <input
           type="number"
@@ -174,7 +188,7 @@ export default function WalletsPanel({
           onChange={(e) => setLabelText(e.target.value)}
         />
         <button className="ghost" onClick={() => setShowImport((v) => !v)}>
-          Import bundle keys
+          Import {noun} keys
         </button>
       </div>
 
@@ -187,10 +201,17 @@ export default function WalletsPanel({
             wallet's. The third one reads the SAME selection the bulk delete
             below reads, so "export selected" and "delete selected" can never
             disagree about which wallets they mean. */}
-        <BackupControls wallets={allWallets} report={report} />
-        <BackupControls wallets={allWallets} role="bundle" label="Export bundle" report={report} />
+        <BackupControls scope={sc.name} wallets={allWallets} report={report} />
+        <BackupControls
+          scope={sc.name}
+          wallets={allWallets}
+          role={role}
+          label={transfer ? 'Export destination' : 'Export bundle'}
+          report={report}
+        />
         {chosen.length > 0 && (
           <BackupControls
+            scope={sc.name}
             wallets={allWallets}
             walletIds={chosen.map((w) => w.id)}
             label={`Export ${chosen.length} selected`}
@@ -204,7 +225,7 @@ export default function WalletsPanel({
           <textarea
             rows="3"
             className="keys-field"
-            placeholder="bundle wallet private keys, one per line"
+            placeholder={`${noun} wallet private keys, one per line`}
             value={keys}
             onChange={(e) => setKeys(e.target.value)}
           />
@@ -216,11 +237,11 @@ export default function WalletsPanel({
               act('import', async () => {
                 const made = await api.importKeys(
                   keys.split('\n').map((k) => k.trim()).filter(Boolean),
-                  labelText.trim() || 'bundle',
-                  'bundle'
+                  labelText.trim() || defaultLabel,
+                  role
                 );
                 setKeys('');
-                return `${made.length} bundle wallet(s) imported`;
+                return `${made.length} ${noun} wallet(s) imported`;
               })
             }
           >
@@ -229,24 +250,26 @@ export default function WalletsPanel({
         </div>
       )}
 
-      <div className="row">
-        <span className="ctl-label">Token</span>
-        <input
-          className="key-field"
-          placeholder="Token (optional)"
-          autoComplete="off"
-          spellCheck="false"
-          value={token}
-          onChange={(e) => setToken(e.target.value.trim())}
-        />
-        <span className="hint">
-          {token
-            ? tokenSymbol
-              ? `showing ${tokenSymbol} balances; the sweep can include it`
-              : 'its balances are shown below and the sweep can include it'
-            : 'an address adds a token column here and a token step to the sweep'}
-        </span>
-      </div>
+      {!transfer && (
+        <div className="row">
+          <span className="ctl-label">Token</span>
+          <input
+            className="key-field"
+            placeholder="Token (optional)"
+            autoComplete="off"
+            spellCheck="false"
+            value={token}
+            onChange={(e) => setToken(e.target.value.trim())}
+          />
+          <span className="hint">
+            {token
+              ? tokenSymbol
+                ? `showing ${tokenSymbol} balances; the sweep can include it`
+                : 'its balances are shown below and the sweep can include it'
+              : 'an address adds a token column here and a token step to the sweep'}
+          </span>
+        </div>
+      )}
 
       <div className="table-scroll">
         <table className="wallet-list">
@@ -258,7 +281,7 @@ export default function WalletsPanel({
                   type="checkbox"
                   checked={allPicked}
                   disabled={!wallets.length || busy === 'delete'}
-                  title="select every bundle wallet"
+                  title={`select every ${noun} wallet`}
                   onChange={(e) => setPicked(e.target.checked ? new Set(wallets.map((b) => b.id)) : new Set())}
                 />
               </th>
@@ -274,7 +297,7 @@ export default function WalletsPanel({
             {wallets.length === 0 && (
               <tr>
                 <td colSpan={5 + (erc20 ? 1 : 0) + (hasToken ? 1 : 0)} className="hint">
-                  No bundle wallets yet. Generate or import some above.
+                  No {noun} wallets yet. Generate or import some above.
                 </td>
               </tr>
             )}
@@ -368,7 +391,7 @@ export default function WalletsPanel({
       <Modal
         open={pending.length > 0}
         danger
-        title={one ? 'Delete this wallet?' : `Delete ${pending.length} bundle wallets?`}
+        title={one ? 'Delete this wallet?' : `Delete ${pending.length} ${noun} wallets?`}
         question={null}
         confirmLabel={`Delete ${pending.length} wallet${pending.length === 1 ? '' : 's'}`}
         onConfirm={() => {
@@ -389,7 +412,7 @@ export default function WalletsPanel({
             </>
           ) : (
             <>
-              <Fact label="Wallets">{pending.length} bundle wallets</Fact>
+              <Fact label="Wallets">{pending.length} {noun} wallets</Fact>
               <Fact label="Total HYPE">{showUnits(pendingHype.toString())}</Fact>
               <Fact label="Holding funds">
                 {pendingFunded.length} of {pending.length}
@@ -424,11 +447,11 @@ export default function WalletsPanel({
                 <b className="crux">{showUnits(pendingHype.toString())} HYPE</b> becomes{' '}
                 <b className="crux">unspendable</b> the moment {one ? 'this wallet is' : 'these wallets are'} archived, and
                 stays that way until {one ? 'it is' : 'they are'} restored from the server. Deleting does not return it to
-                the dev wallet.
+                the {transfer ? 'source' : 'dev'} wallet.
               </li>
               <li>
-                Cancel, run the <b>Sweep</b> in step {nums.sweep}, then delete: it empties{' '}
-                {one ? 'the wallet' : 'these wallets'} into the dev wallet first.
+                Cancel, run the <b>Sweep</b>{transfer ? '' : <> in step {nums.sweep}</>}, then delete: it empties{' '}
+                {one ? 'the wallet' : 'these wallets'} into the {transfer ? 'source' : 'dev'} wallet first.
               </li>
               {!one &&
                 pendingFunded.slice(0, 6).map((w) => (
@@ -441,10 +464,12 @@ export default function WalletsPanel({
           </div>
         )}
 
+        {!transfer && (
         <p className="hint">
           Token balances count only when a token address is set above. If {one ? 'this wallet' : 'any of these'} still
           holds a launched token, sell it in step {nums.sell} first.
         </p>
+        )}
       </Modal>
     </Step>
   );

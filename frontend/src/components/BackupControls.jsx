@@ -25,10 +25,14 @@ import { resolveBackupScope, tierWord } from './backupScope.js';
  * live private keys, and a mis-click should not be enough to do it.
  *
  *   wallets    the console's full list; this filters it to the floor itself.
- *   role       one tier only ('dev' or 'bundle').
+ *   scope      REQUIRED: 'launch' or 'transfer'. The same value drives the dialog's
+ *              count and the file the backend is asked for, so they cannot
+ *              describe different wallets. There is no default.
+ *   role       one tier only ('dev' or 'bundle'; 'source' or 'dest' on transfer).
  *   walletIds  exactly these ids (the ticked rows). Wins over role.
  */
 export default function BackupControls({
+  scope,
   wallets,
   report,
   role = null,
@@ -40,15 +44,16 @@ export default function BackupControls({
   const [typed, setTyped] = useState('');
   const [format, setFormat] = useState('json');
 
-  const { kind, wallets: covered, tabCount } = resolveBackupScope(wallets, { role, walletIds });
+  const { kind, wallets: covered, tabCount } = resolveBackupScope(wallets, { scope, role, walletIds });
   const count = covered.length;
-  const word = tierWord(role);
+  const transfer = scope === 'transfer';
+  const word = transfer && role === 'dest' ? 'destination' : tierWord(role);
   const plural = count === 1 ? '' : 's';
 
   async function run(format) {
     setBusy(true);
     try {
-      report(await downloadBackup({ role, walletIds, format }));
+      report(await downloadBackup({ scope, role, walletIds, format }));
     } catch (err) {
       report(`ERROR: ${err.message}`);
     } finally {
@@ -64,7 +69,7 @@ export default function BackupControls({
         : `This downloads the PRIVATE KEY of all ${count} wallet${plural}.`;
 
   // Exactly which keys are in the file, said in the file's own terms.
-  const scope =
+  const covers =
     kind === 'selected'
       ? `It is only the ${count} wallet${plural} you ticked — ${tabCount - count} other wallet(s) are NOT in this file.`
       : kind === 'role'
@@ -104,7 +109,7 @@ export default function BackupControls({
         }}
         onCancel={() => setOpen(false)}
       >
-        <p>Anyone who opens that file can spend every one of them. {scope}</p>
+        <p>Anyone who opens that file can spend every one of them. {covers}</p>
         <label>
           File format
           <select value={format} onChange={(e) => setFormat(e.target.value)}>
