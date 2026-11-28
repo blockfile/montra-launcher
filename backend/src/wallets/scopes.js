@@ -28,6 +28,15 @@ function sourceWallet(ks, scope) {
   return w;
 }
 
+/**
+ * The wallet a job signs from (fund) or sweeps back to: the scope's source. The launch scope keeps
+ * asking for the dev wallet directly, as it always did; the transfer scope can only ever resolve
+ * its own source role, so it can never fall through to the dev wallet.
+ */
+function jobSource(ks, scope) {
+  return scope === SCOPES.launch ? ks.devWallet() : sourceWallet(ks, scope);
+}
+
 function targetWallets(ks, scope) {
   return ks.walletsWithRole(scope.targets);
 }
@@ -36,4 +45,4 @@ function rolesOf(scope) {
   return [scope.source, scope.targets];
 }
 
-module.exports = { SCOPES, scopeOf, sourceWallet, targetWallets, rolesOf };
+module.exports = { SCOPES, scopeOf, sourceWallet, jobSource, targetWallets, rolesOf };

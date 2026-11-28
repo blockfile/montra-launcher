@@ -315,3 +315,32 @@ test('a transfer fund with no source wallet is a 404 and creates no job', async 
     assert.equal(ctx.jobs.list('default').length, 0);
   });
 });
+
+test('resume refuses (409) a hand-edited job that names a wallet outside its scope, and signs nothing', async () => {
+  const { B, D } = seed();
+  const ctx = makeCtx();
+  const sweepJob = failedJob(ctx, 'sweep', { scope: 'transfer', walletIds: [D[0].id, B[0].id], tokens: [] });
+  const fundJob = failedJob(ctx, 'fund', { scope: 'transfer', quote: HYPE0, mode: 'exact', approveQuote: false, targets: [{ walletId: B[0].id, address: B[0].address, hypeWei: '1000', quoteWei: '0' }] });
+  await withServer(ctx, async (base) => {
+    let r = await post(base, `/api/transfer/sweep/${sweepJob.id}/resume`, {});
+    assert.equal(r.status, 409);
+    assert.ok((await r.json()).error.includes(B[0].id));
+    r = await post(base, `/api/transfer/fund/${fundJob.id}/resume`, {});
+    assert.equal(r.status, 409);
+    assert.ok((await r.json()).error.includes(B[0].id));
+    assert.equal(ctx.sends.length, 0);
+    assert.equal(ctx.starts.length, 0);
+    assert.equal(ctx.jobs.get('default', sweepJob.id).status, 'failed');
+  });
+});
+
+test('resume refuses (409) a fund whose recorded target address differs from the keystore wallet', async () => {
+  const { D } = seed();
+  const ctx = makeCtx();
+  const job = failedJob(ctx, 'fund', { scope: 'transfer', quote: HYPE0, mode: 'exact', approveQuote: false, targets: [{ walletId: D[0].id, address: D[1].address, hypeWei: '1000', quoteWei: '0' }] });
+  await withServer(ctx, async (base) => {
+    const r = await post(base, `/api/transfer/fund/${job.id}/resume`, {});
+    assert.equal(r.status, 409);
+    assert.equal(ctx.sends.length, 0);
+  });
+});

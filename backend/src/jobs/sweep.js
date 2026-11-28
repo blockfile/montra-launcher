@@ -4,7 +4,7 @@ const { ERC20 } = require('../montra/abi');
 const { callView } = require('../montra/call');
 const { feeFields } = require('../send/fees');
 const { runStep } = require('./steps');
-const { SCOPES, sourceWallet } = require('../wallets/scopes');
+const { SCOPES, jobSource } = require('../wallets/scopes');
 
 // A step that is mined, dropped, or signed/sent with its raw tx is settled by
 // runStep (skip, or resend the SAME signed bytes). It must never be re-planned
@@ -15,14 +15,10 @@ function inFlight(handle, key) {
   return Boolean(s && (s.status === 'mined' || s.status === 'dropped' || ((s.status === 'signed' || s.status === 'sent') && s.raw)));
 }
 
-// Everything is swept back to the scope's source wallet. The launch scope keeps asking for the dev
-// wallet directly, as it always did.
-const sourceOf = (keystore, scope) => (scope === SCOPES.launch ? keystore.devWallet() : sourceWallet(keystore, scope));
-
-// job.data = { walletIds, tokens: string[] }
+// job.data = { scope: 'launch'|'transfer' (absent = launch), walletIds, tokens: string[] }
 async function runSweep(ctx, handle, { keystore, scope = SCOPES.launch }) {
   const { walletIds, tokens = [] } = handle.get().data;
-  const src = sourceOf(keystore, scope).address;
+  const src = jobSource(keystore, scope).address;
   for (const id of walletIds) {
     if (handle.shouldStop()) return;
     const wallet = keystore.signer(id);

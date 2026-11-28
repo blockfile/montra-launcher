@@ -4,7 +4,7 @@ const { buildHypeTransfer, buildTransfer, buildApprove, GAS } = require('../mont
 const { HYPE, ERC20 } = require('../montra/abi');
 const { callView } = require('../montra/call');
 const { runStep } = require('./steps');
-const { SCOPES, sourceWallet } = require('../wallets/scopes');
+const { SCOPES, jobSource } = require('../wallets/scopes');
 
 // A step that already exists as mined, or signed/sent with its raw tx, is
 // settled by runStep (skip, or resend the SAME signed tx). It must never be
@@ -22,16 +22,12 @@ async function step(ctx, handle, key, opts) {
   return out;
 }
 
-// The wallet that pays: the scope's source. The launch scope keeps asking for the dev wallet
-// directly, as it always did; the transfer scope can only ever resolve its own source role.
-const sourceOf = (keystore, scope) => (scope === SCOPES.launch ? keystore.devWallet() : sourceWallet(keystore, scope));
-
-// job.data = { quote, mode: 'exact'|'topup', approveQuote, targets: [{ walletId, address, hypeWei, quoteWei }] }
+// job.data = { scope: 'launch'|'transfer' (absent = launch), quote, mode: 'exact'|'topup', approveQuote, targets: [{ walletId, address, hypeWei, quoteWei }] }
 // `scope` (default launch) says whose source signs and whether the targets approve the router.
 async function runFund(ctx, handle, { keystore, scope = SCOPES.launch }) {
   const { quote, mode, approveQuote, targets } = handle.get().data;
   const isErc20 = getAddress(quote) !== HYPE;
-  const src = keystore.signer(sourceOf(keystore, scope).id);
+  const src = keystore.signer(jobSource(keystore, scope).id);
   const { router } = await ctx.montra.addresses();
 
   for (const t of targets) {

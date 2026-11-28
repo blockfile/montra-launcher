@@ -15,6 +15,17 @@ const { scopeOf, sourceWallet, targetWallets } = require('../wallets/scopes');
 const DAY_MS = 24 * 60 * 60 * 1000;
 const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
 // What the scope's target wallets are called to the user.
+// A saved job is trusted no further than the keystore: every wallet it names must still be one of
+// the scope's targets (and a fund target's recorded address must be that wallet's). Otherwise refuse.
+function assertJobTargets(ks, scope, entries) {
+  const owned = new Map(targetWallets(ks, scope).map((w) => [w.id, w]));
+  for (const { walletId, address } of entries) {
+    const w = owned.get(walletId);
+    if (!w || (address !== undefined && String(address).toLowerCase() !== w.address.toLowerCase())) {
+      throw Object.assign(new Error(`this job names a wallet (${walletId}) that is not one of your ${targetName(scope)} wallets, or whose address differs; it cannot be resumed`), { status: 409 });
+    }
+  }
+}
 const targetName = (scope) => (scope.targets === 'bundle' ? 'bundle' : 'destination');
 
 async function quoteDecimals(ctx, quote) {
@@ -76,6 +87,7 @@ module.exports = function transferRoutes(ctx) {
       // The job's own scope decides, never the request's. A record saved before scopes has none: launch.
       const scope = scopeOf(job.data.scope);
       const src = sourceWallet(ks, scope);
+      assertJobTargets(ks, scope, job.data.targets);
       const started = start(req, job, [src.address, ...job.data.targets.map((t) => t.address)], (h) => runFund(ctx, h, { keystore: ks, scope }));
       res.json({ job: publicJob(started) });
     } catch (e) { next(e); }
@@ -125,8 +137,9 @@ module.exports = function transferRoutes(ctx) {
       const ks = keystoreFor(req.user.id);
       const scope = scopeOf(job.data.scope);
       sourceWallet(ks, scope);
+      assertJobTargets(ks, scope, job.data.walletIds.map((walletId) => ({ walletId })));
       const byId = new Map(targetWallets(ks, scope).map((w) => [w.id, w.address]));
-      const accounts = job.data.walletIds.map((id) => byId.get(id)).filter(Boolean);
+      const accounts = job.data.walletIds.map((id) => byId.get(id));
       const started = start(req, job, accounts, (h) => runSweep(ctx, h, { keystore: ks, scope }));
       res.json({ job: publicJob(started) });
     } catch (e) { next(e); }
