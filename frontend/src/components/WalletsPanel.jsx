@@ -203,6 +203,7 @@ export default function WalletsPanel({
         <div className="row">
           <textarea
             rows="3"
+            className="keys-field"
             placeholder="bundle wallet private keys, one per line"
             value={keys}
             onChange={(e) => setKeys(e.target.value)}

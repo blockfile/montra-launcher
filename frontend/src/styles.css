@@ -1025,7 +1025,7 @@ input[inputmode='numeric'],
 input[type='number'],
 input[placeholder^='0x'],
 .key-field,
-textarea[placeholder*='private key'],
+.keys-field,
 .modal-type input {
   font-family: var(--data);
 }

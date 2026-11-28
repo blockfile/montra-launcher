@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { LuCircleAlert, LuCircleCheck, LuInfo, LuX } from 'react-icons/lu';
+import { splitHex } from '../lib/splitHex.js';
 
 /**
  * The notice rail — instrument tickets that slide in when an action is refused
@@ -47,7 +48,7 @@ export default function Toaster() {
             <Glyph className="toast-icon" aria-hidden="true" />
             <span className="toast-body">
               <span className="toast-tag">{label[t.kind] || 'note'}</span>
-              <span className="toast-msg">{t.message.replace(/^ERROR:\s*/i, '')}</span>
+              <span className="toast-msg">{renderMessage(t.message)}</span>
             </span>
             <button className="toast-x" title="dismiss" onClick={() => dismiss(t.id)}>
               <LuX aria-hidden="true" />
@@ -56,5 +57,20 @@ export default function Toaster() {
         );
       })}
     </div>
+  );
+}
+
+// Sentences stay in the UI face; any address or hash inside one is a machine value
+// the operator compares character by character, so it takes the data face.
+function renderMessage(message) {
+  if (typeof message !== 'string') return message;
+  return splitHex(message.replace(/^ERROR:\s*/i, '')).map((s, i) =>
+    s.hex ? (
+      <span key={i} className="mono">
+        {s.text}
+      </span>
+    ) : (
+      s.text
+    ),
   );
 }

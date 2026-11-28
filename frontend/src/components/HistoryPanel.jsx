@@ -22,7 +22,7 @@ export default function HistoryPanel({ entries, explorer = '' }) {
           const label = (e.params && e.params.symbol) || e.token;
           return (
             <div key={`${e.at}-${i}`}>
-              {String(e.at).replace('T', ' ').slice(0, 19)} · {label}
+              <span className="mono">{String(e.at).replace('T', ' ').slice(0, 19)}</span> · {label}
               {e.token ? <span className="mono"> {e.token}</span> : null} ·{' '}
               {/* No per-token page URL is documented, so this goes to Montra's site, not a guessed path. */}
               <a href="https://montramarkets.xyz" target="_blank" rel="noopener noreferrer">
@@ -37,7 +37,8 @@ export default function HistoryPanel({ entries, explorer = '' }) {
                   </a>
                 </>
               ) : null}{' '}
-              · first buy {showUnits(e.firstBuyAmount ?? '0', 18)} + wallets {showUnits(e.walletBuyTotal ?? '0', 18)}{' '}
+              · first buy <span className="mono">{showUnits(e.firstBuyAmount ?? '0', 18)}</span> + wallets{' '}
+              <span className="mono">{showUnits(e.walletBuyTotal ?? '0', 18)}</span>{' '}
               {e.quoteSymbol || 'HYPE'}
               {e.dryRun ? ' · DRY RUN' : ''}
             </div>
