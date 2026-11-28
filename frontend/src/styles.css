@@ -1871,9 +1871,9 @@ section > h2 .chip svg {
      section bar are still one product, one of them sized to a bigger label. */
   --band: var(--s10);
   padding-left: var(--gutter);
-  /* Cleared for the sticky top bar, so a station link does not land its own
-     heading underneath it. */
-  scroll-margin-top: calc(var(--topbar-h) + var(--s4));
+  /* Breathing room above a scrolled-to step. The topbar is its own grid row,
+     not over the scroller (.content), so there is nothing to clear. */
+  scroll-margin-top: var(--s4);
 }
 /* The band bleeds past the gutter as well as past the body inset, so the pane's
    title strip spans the full width of the window it titles. */

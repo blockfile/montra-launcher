@@ -114,7 +114,7 @@ export default function App() {
                 montra<b>·</b>launcher
               </span>
             </div>
-            <nav className="side-nav">
+            <nav className="side-nav" aria-label="Pages">
               <div className="side-label">Pages</div>
               <button
                 type="button"
