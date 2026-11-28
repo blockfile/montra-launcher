@@ -93,7 +93,9 @@ export default function Step({
   const filled = railDone ?? state === 'done';
 
   return (
-    <section id={id} className={`stage is-${state} ${className}`.trim()}>
+    // tabIndex -1: the sidebar moves focus here after a jump, and a section
+    // that can take focus that way stays out of the Tab order.
+    <section id={id} tabIndex={-1} className={`stage is-${state} ${className}`.trim()}>
       <span className="stage-mark" aria-hidden="true">
         <Node n={n} state={state} />
         {/* The connector below this node, filled once the step is behind you.

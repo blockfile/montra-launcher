@@ -96,8 +96,8 @@ and `WalletsPanel`.
 montra·launcher
   PAGES
   ▸ Launch            ← active
-      ✓ Dev wallet
-      ✓ Bundle wallets
+      ① Dev wallet          (done: jade fill)
+      ② Bundle wallets      (done: jade fill)
       ③ Fund                ← current
       ④ Launch
       ⑤ Result
@@ -107,12 +107,17 @@ montra·launcher
 ```
 
 - The seven step rows render **only while Launch is the active tab**.
-- Each row shows the step's state with the existing `Node` component: jade check
-  for done, indigo number for now, grey number for later.
+- Each row shows the step's own state with the existing `Node` component, as
+  `Node` draws it: done is the number on a jade fill, now is a full-ink number
+  on a raised fill, later is a grey number on the recessed fill.
 - Clicking a row scrolls its panel into view, `behavior: 'smooth'` unless the
-  operating system asks for reduced motion, in which case `'auto'`.
+  operating system asks for reduced motion, in which case `'auto'`, then moves
+  focus to the step's `<section>` with `{ preventScroll: true }`. The section
+  has `tabIndex={-1}`, so it takes focus without entering the tab order.
 - The current step carries `aria-current="step"`; the nav is a `<nav>` with an
-  accessible name.
+  accessible name, and the rows are an `<ol>` of `<li>`s, each holding its
+  button, so assistive tech hears "n of 7". Each row also carries visually
+  hidden state text: "done", "current", or nothing.
 - Each step panel gets `scroll-margin-top` so a scrolled-to heading is not hidden
   under the sticky topbar.
 - Two notions, both derived and never stored, both in the one pure module

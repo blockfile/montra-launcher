@@ -204,11 +204,14 @@
 
 /* THE STEPS, UNDER THE TAB THEY BELONG TO. Indented past the caret gutter so
    the eye reads them as contents of the Launch row rather than as siblings of
-   it, and quieter than a tab: this is a map of one page, not a second page. */
+   it, and quieter than a tab: this is a map of one page, not a second page.
+   An <ol> for the "n of 7" it gives assistive tech; the node is the marker. */
 .side-steps {
   display: flex;
   flex-direction: column;
+  margin: 0;
   padding: var(--s1) 0 var(--s2);
+  list-style: none;
 }
 .side-step {
   display: flex;

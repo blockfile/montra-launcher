@@ -607,6 +607,16 @@ select {
   font-variant-numeric: tabular-nums;
 }
 
+/* Words for assistive tech only: in the accessibility tree, not on screen. */
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
 /* ── pre-shell chrome ─────────────────────────────────────────────────────
    Nothing renders .mark or .mode any more — the sidebar/topbar frame in
    shell.css replaced them — but the names are kept and tokenised rather than
