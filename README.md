@@ -93,6 +93,17 @@ Work through these in order.
    2. In a wallet app on Elysium through the Montra RPC (`https://rpc.montramarkets.xyz`, chain 99901), send **0 HYPE to the wallet's own address** at the stuck nonce. The stuck nonce is the step's `nonce` in the job record (`GET /api/jobs`), and is normally the wallet's next nonce. If Montra answers `nonce-pending`, the old bytes are still on their way: stop and wait for them.
    3. Once the self-transfer lands, the account's nonce is past the stuck one. Start the new job, wait 15 s, and start it again. The second check marks the old step `dropped`, and the new job goes ahead.
 
+### A job won't resume because a wallet it names was deleted
+
+A fund or sweep job is only resumed while every wallet it names is still in the keystore, so Resume refuses (409) one whose wallet was deleted:
+
+> this job names a wallet (`<walletId>`) that is no longer in your keystore, so it cannot be resumed. Restore it with `npm run archive:restore -- <walletId>` (it comes back with the same id), then Resume.
+
+If that job still has a send that may land, every new fund and sweep from the same wallets, and the launch preflight, keep saying "Resume that job first", and the job itself cannot resume. The way out:
+
+1. On the server, run `npm run archive:restore -- <walletId>` (add `--user <name>` on a multi-user deployment; the 409 includes it). A deleted wallet is archived, not destroyed, and a restore keeps its id.
+2. Press **Resume** on that job in **Recent jobs**. It now finds the wallet and settles the pending send.
+
 ### Limits to know
 
 - On a row with an anti-snipe window, the buys wait until the window ends. There is no option to buy inside it, where a buy keeps about 1% of its tokens.

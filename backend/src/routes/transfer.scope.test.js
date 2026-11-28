@@ -344,3 +344,30 @@ test('resume refuses (409) a fund whose recorded target address differs from the
     assert.equal(ctx.sends.length, 0);
   });
 });
+
+test('a job whose wallet was deleted: the 409 names the wallet id and the restore command, and after the restore it resumes', async () => {
+  const { ks, SRC, D } = seed();
+  const ctx = makeCtx();
+  const fundJob = failedJob(ctx, 'fund', { scope: 'transfer', quote: HYPE0, mode: 'exact', approveQuote: false, targets: [{ walletId: D[0].id, address: D[0].address, hypeWei: '1000', quoteWei: '0' }] });
+  const sweepJob = failedJob(ctx, 'sweep', { scope: 'transfer', walletIds: [D[1].id], tokens: [] });
+  ks.remove(D[0].id);
+  ks.remove(D[1].id);
+  await withServer(ctx, async (base) => {
+    for (const [p, id] of [[`/api/transfer/fund/${fundJob.id}/resume`, D[0].id], [`/api/transfer/sweep/${sweepJob.id}/resume`, D[1].id]]) {
+      const r = await post(base, p, {});
+      assert.equal(r.status, 409);
+      const msg = (await r.json()).error;
+      assert.ok(msg.includes(id), msg);
+      assert.ok(msg.includes(`npm run archive:restore -- ${id}`), msg);
+      assert.match(msg, /comes back with the same id\), then Resume\./);
+    }
+    assert.equal(ctx.sends.length, 0);
+    assert.equal(ctx.starts.length, 0);
+
+    // The way out the message gives: restore keeps the id, so the same job resumes.
+    ks.restore(D[0].id);
+    assert.equal((await post(base, `/api/transfer/fund/${fundJob.id}/resume`, {})).status, 200);
+    await until(() => ctx.jobs.get('default', fundJob.id).status === 'done');
+    assert.deepEqual(ctx.sends.map((s) => [s.from, s.to]), [[SRC.address, D[0].address]]);
+  });
+});
