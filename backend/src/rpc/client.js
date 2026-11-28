@@ -22,10 +22,16 @@ class RpcError extends Error {
 
 const defaultSleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
+// A -32005 that names a Montra code is a rate limit only for the codes above. One that
+// names none is a node too busy for that call (docs 2204): live, it answers
+// { code: -32005, message: "this RPC is busy; try again in a second" } with no data.
+// Callers retry only reads, so this never re-sends a transaction.
 function isRateLimit(err) {
   if (!(err instanceof RpcError)) return false;
   if (err.code === 429) return true;
-  return err.code === -32005 && err.data && typeof err.data === 'object' && RATE_LIMIT_CODES.has(err.data.montra);
+  if (err.code !== -32005) return false;
+  const montra = err.data && typeof err.data === 'object' ? err.data.montra : undefined;
+  return montra === undefined || RATE_LIMIT_CODES.has(montra);
 }
 
 function backoffMs(err, attempt) {

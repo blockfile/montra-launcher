@@ -146,3 +146,62 @@ test('a batch with a send method is never retried on a per-item busy error', asy
   assert.equal(f.seen.length, 1);
   assert.ok(out[1].error instanceof RpcError);
 });
+
+// The live shape (2026-11-28, read-only probe of 50 getConfig calls beside a quotes batch):
+// a node too busy for one call answers it with code -32005 and NO data field at all.
+const busyNoData = (id) => ({ jsonrpc: '2.0', id, error: { code: -32005, message: 'this RPC is busy; try again in a second' } });
+
+test('a per-item -32005 with no data (the live busy shape) is retried alone in a read batch', async () => {
+  const clock = fakeClock();
+  let n = 0;
+  const f = fakeFetch([(url, init) => {
+    n += 1;
+    const body = JSON.parse(init.body);
+    if (n === 1) return { json: body.map((b, i) => (i === 1 ? busyNoData(b.id) : { jsonrpc: '2.0', id: b.id, result: `0x${i}` })) };
+    return { json: body.map((b) => ({ jsonrpc: '2.0', id: b.id, result: '0xretried' })) };
+  }]);
+  const rpc = createRpc({ url: 'https://x.invalid', fetchImpl: f, sleep: clock.sleep });
+  const t0 = clock.now();
+  const out = await rpc.batch([{ method: 'eth_call' }, { method: 'eth_call' }, { method: 'eth_call' }]);
+  assert.deepEqual(out, [{ result: '0x0' }, { result: '0xretried' }, { result: '0x2' }]);
+  assert.equal(f.seen.length, 2);
+  assert.equal(JSON.parse(f.seen[1].init.body).length, 1);
+  assert.ok(clock.now() - t0 >= 1000); // no retryAfter: the 1 s first backoff
+});
+
+test('a single read answered -32005 with no data is retried', async () => {
+  const clock = fakeClock();
+  let n = 0;
+  const f = fakeFetch([(url, init) => {
+    n += 1;
+    const body = JSON.parse(init.body);
+    return { json: n === 1 ? busyNoData(body.id) : { jsonrpc: '2.0', id: body.id, result: '0xabc' } };
+  }]);
+  const rpc = createRpc({ url: 'https://x.invalid', fetchImpl: f, sleep: clock.sleep });
+  assert.equal(await rpc.call('eth_call', [{}, 'latest']), '0xabc');
+  assert.equal(n, 2);
+});
+
+test('a read -32005 whose data names a non-rate-limit Montra code is not retried', async () => {
+  let n = 0;
+  const f = fakeFetch([(url, init) => {
+    n += 1;
+    const body = JSON.parse(init.body);
+    return { json: { jsonrpc: '2.0', id: body.id, error: { code: -32005, message: 'held', data: { montra: 'barred' } } } };
+  }]);
+  const rpc = createRpc({ url: 'https://x.invalid', fetchImpl: f, sleep: async () => {} });
+  await assert.rejects(rpc.call('eth_call', [{}, 'latest']), (e) => e instanceof RpcError && e.data.montra === 'barred');
+  assert.equal(n, 1);
+});
+
+test('a send answered -32005 with no data is still never retried', async () => {
+  let n = 0;
+  const f = fakeFetch([(url, init) => {
+    n += 1;
+    const body = JSON.parse(init.body);
+    return { json: busyNoData(body.id) };
+  }]);
+  const rpc = createRpc({ url: 'https://x.invalid', fetchImpl: f, sleep: async () => {} });
+  await assert.rejects(rpc.call('eth_sendRawTransaction', ['0x00']), (e) => e instanceof RpcError && e.code === -32005);
+  assert.equal(n, 1);
+});

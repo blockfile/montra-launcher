@@ -34,7 +34,7 @@ export default function SweepPanel({ step, wallets, quote, token, tokenSymbol, d
     saveId(JOB_KEY, id);
   };
 
-  const job = usePollJob(api.sweepJob, jobId);
+  const job = usePollJob(api.sweepJob, jobId, { onGone: () => setJobId(null) });
   const running = Boolean(job && job.status === 'running');
   const canResume = Boolean(job && RESUMABLE.has(job.status));
 

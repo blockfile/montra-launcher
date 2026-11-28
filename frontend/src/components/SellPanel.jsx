@@ -30,12 +30,11 @@ export default function SellPanel({ step, token, setToken, wallets, quote, dryRu
   const [busy, setBusy] = useState('');
   const [confirm, setConfirm] = useState(false);
   const [conflict, setConflict] = useState('');
-  const job = usePollJob(api.sellJob, jobId);
-
   const setJobId = (id) => {
     setJobIdState(id);
     saveId(JOB_KEY, id);
   };
+  const job = usePollJob(api.sellJob, jobId, { onGone: () => setJobId(null) });
 
   const valid = isAddress(token);
   const holding = (w) => valid && isPositive(w.token);

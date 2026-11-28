@@ -48,7 +48,7 @@ export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, r
     saveId(JOB_KEY, id);
   };
 
-  const job = usePollJob(api.fundJob, jobId);
+  const job = usePollJob(api.fundJob, jobId, { onGone: () => setJobId(null) });
   const running = Boolean(job && job.status === 'running');
   const canResume = Boolean(job && RESUMABLE.has(job.status));
 

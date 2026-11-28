@@ -17,7 +17,7 @@ const pct = (n) => (n === null || n === undefined ? '—' : `${n}%`);
  * and approval, and the team's final share. It polls the job and only reads it,
  * except for Resume, which reconciles on the server and never signs a second launch.
  */
-export default function LaunchResult({ step, jobId, onToken, report }) {
+export default function LaunchResult({ step, jobId, onToken, onGone, report }) {
   const [watch, setWatch] = useState(jobId);
   const [busy, setBusy] = useState('');
   const [conflict, setConflict] = useState('');
@@ -27,7 +27,13 @@ export default function LaunchResult({ step, jobId, onToken, report }) {
     setSeen(jobId);
     setWatch(jobId);
   }
-  const job = usePollJob(api.launchJob, watch);
+  // The server has no such launch job: stop watching it, and let the page forget the saved id.
+  const job = usePollJob(api.launchJob, watch, {
+    onGone: () => {
+      setWatch(null);
+      if (onGone) onGone();
+    },
+  });
 
   const data = (job && job.data) || {};
   const result = data.result || null;

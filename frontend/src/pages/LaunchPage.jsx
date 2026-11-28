@@ -112,6 +112,7 @@ export default function LaunchPage({ health, menu, quote: quoteAddress, setQuote
         step={step('result', 'Result', stateOf(false, Boolean(jobId)))}
         jobId={jobId}
         onToken={onToken}
+        onGone={() => setJobId(null)}
         report={report}
       />
       <SellPanel
