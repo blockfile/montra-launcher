@@ -180,7 +180,13 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
     <div className="sequence">
       <div className="row">
         <span className="ctl-label">Quote</span>
-        <select value={quote.address} onChange={(e) => setQuote(e.target.value)} title="the asset the launch is priced in">
+        {/* One quote for both tabs; only its wording follows the view, since
+            nothing on the Transfer tab launches or buys. */}
+        <select
+          value={quote.address}
+          onChange={(e) => setQuote(e.target.value)}
+          title={view === 'transfer' ? 'the asset the send and the sweep move' : 'the asset the launch is priced in'}
+        >
           {quotes.map((q) => (
             <option key={q.address} value={q.address}>
               {q.symbol}
@@ -190,7 +196,9 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
         <span className="hint">
           {quote.native
             ? 'HYPE is the gas token and the default quote'
-            : `${quote.symbol} is an ERC-20 quote: funding sends HYPE for gas and ${quote.symbol} for the buy`}
+            : view === 'transfer'
+              ? `${quote.symbol} is an ERC-20 quote: the send and the sweep move it beside HYPE`
+              : `${quote.symbol} is an ERC-20 quote: funding sends HYPE for gas and ${quote.symbol} for the buy`}
         </span>
       </div>
       {/* At the top, where the panels it is about start, not under the records. */}
