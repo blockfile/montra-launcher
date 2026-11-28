@@ -2513,6 +2513,20 @@ th select {
 td input[type='number'] {
   max-width: 96px;
 }
+/* A button in a cell (Recent jobs' Stop and Resume) takes the same dense box as
+   the fields beside it: the --control-h padding built a full 38px control inside
+   a 10px-padded cell. Each tier keeps its own border arithmetic — the 2px
+   .spend frame drops a pixel, its disabled 1px form does not. Tiers that set
+   their own padding (.link, .addr-copy) are more specific and keep it. */
+td button {
+  padding-block: calc((var(--control-h-dense) - var(--lh)) / 2 - 1px);
+}
+td button.spend {
+  padding-block: calc((var(--control-h-dense) - var(--lh)) / 2 - 2px);
+}
+td button.spend[disabled]:disabled {
+  padding-block: calc((var(--control-h-dense) - var(--lh)) / 2 - 1px);
+}
 
 /* ── an address in a scanning table ───────────────────────────────────────
    A shortened address and the button that copies the whole one. Both halves
