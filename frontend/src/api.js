@@ -215,6 +215,7 @@ export async function downloadBackup({ scope, role = null, walletIds = null, for
     qualifier: ids ? 'selected' : '',
     ext: format,
     date: new Date(data.exportedAt),
+    scope,
   });
   const url = URL.createObjectURL(new Blob([body], { type }));
   const a = document.createElement('a');

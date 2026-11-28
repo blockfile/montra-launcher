@@ -9,6 +9,7 @@ import {
   assertBackupScope,
   backupFileName,
   checkBackupScope,
+  describeBackup,
   resolveBackupScope,
   tabWallets,
   tierWord,
@@ -171,4 +172,38 @@ test('a role the console does not own never becomes a word', () => {
   const name = backupFileName({ wallets: w('legacy', 2), date: DAY });
   assert.equal(name, '2pcs-MONTRA-all-wallets-2026-09-11.json');
   assert.doesNotMatch(name, /legacy/);
+});
+
+test('describeBackup: launch sentences are the original text', () => {
+  const d = (kind, extra = {}) => describeBackup({ scope: 'launch', kind, count: 4, tabCount: 6, ...extra });
+  assert.equal(d('all').title, 'This downloads the PRIVATE KEY of all 4 wallets.');
+  assert.equal(d('all').covers, 'It is every wallet on this account: the dev wallet and the bundle wallets.');
+  assert.equal(d('role', { role: 'dev', count: 1 }).covers, 'It is the dev wallet only — no bundle wallets.');
+  assert.equal(d('role', { role: 'bundle' }).covers, 'It is the bundle wallets only — the dev wallet is not in this file.');
+  assert.equal(d('role', { role: 'bundle' }).title, 'This downloads the PRIVATE KEY of 4 bundle wallets.');
+  assert.equal(d('selected').covers, 'It is only the 4 wallets you ticked — 2 other wallet(s) are NOT in this file.');
+});
+
+test('describeBackup: no transfer sentence mentions dev or bundle', () => {
+  const cases = [{ kind: 'all' }, { kind: 'role', role: 'source', count: 1 }, { kind: 'role', role: 'dest' }, { kind: 'selected' }];
+  for (const c of cases) {
+    const { title, covers } = describeBackup({ scope: 'transfer', count: 3, tabCount: 5, ...c });
+    assert.doesNotMatch(title + covers, /dev|bundle|launch/i, JSON.stringify(c));
+  }
+  assert.equal(describeBackup({ scope: 'transfer', kind: 'all', count: 3 }).covers, 'It is the source wallet and the destination wallets.');
+  assert.equal(describeBackup({ scope: 'transfer', kind: 'role', role: 'source', count: 1 }).covers, 'It is the source wallet only — no destination wallets.');
+  assert.equal(describeBackup({ scope: 'transfer', kind: 'role', role: 'dest', count: 2 }).title, 'This downloads the PRIVATE KEY of 2 destination wallets.');
+  assert.match(describeBackup({ scope: 'transfer', kind: 'selected', count: 2, tabCount: 5 }).covers, /3 other source or destination/);
+  assert.throws(() => describeBackup({ kind: 'all', count: 1 }), /scope/);
+});
+
+test('backupFileName on transfer names its tier or its scope, never "all"', () => {
+  const t = (wallets, qualifier = '') => backupFileName({ wallets, qualifier, date: DAY, scope: 'transfer' });
+  assert.equal(t(w('dest', 3)), '3pcs-MONTRA-destination-wallets-2026-09-11.json');
+  assert.equal(t(w('source', 1)), '1pcs-MONTRA-source-wallet-2026-09-11.json');
+  assert.equal(t([...w('source', 1), ...w('dest', 2)]), '3pcs-MONTRA-transfer-wallets-2026-09-11.json');
+  assert.equal(t(w('dest', 2), 'selected'), '2pcs-MONTRA-selected-destination-wallets-2026-09-11.json');
+  assert.equal(t([...w('source', 1), ...w('dest', 2)], 'selected'), '3pcs-MONTRA-selected-transfer-wallets-2026-09-11.json');
+  // launch is unchanged
+  assert.equal(backupFileName({ wallets: w('dest', 2), date: DAY }), '2pcs-MONTRA-all-wallets-2026-09-11.json');
 });

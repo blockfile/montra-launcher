@@ -72,6 +72,60 @@ export function tierWord(role) {
 }
 
 /**
+ * The two sentences the key-export dialog shows before the operator types
+ * EXPORT: the title (how many, which tier) and what the file covers. Pure and
+ * per scope, so a transfer dialog can never describe launch wallets.
+ *
+ * kind: 'all' | 'role' | 'selected'. role matters for 'role' only.
+ */
+export function describeBackup({ scope, kind, count, tabCount = count, role = null }) {
+  assertBackupScope(scope);
+  const plural = count === 1 ? '' : 's';
+  if (scope === 'transfer') {
+    const word = role === 'source' ? 'source' : role === 'dest' ? 'destination' : role || '';
+    if (kind === 'selected') {
+      return {
+        title: `This downloads the PRIVATE KEY of ${count} selected wallet${plural}.`,
+        covers: `It is only the ${count} wallet${plural} you ticked — ${tabCount - count} other source or destination wallet(s) are NOT in this file.`,
+      };
+    }
+    if (kind === 'role') {
+      return {
+        title: `This downloads the PRIVATE KEY of ${count} ${word} wallet${plural}.`,
+        covers:
+          role === 'source'
+            ? 'It is the source wallet only — no destination wallets.'
+            : 'It is the destination wallets only — the source wallet is not in this file.',
+      };
+    }
+    return {
+      title: `This downloads the PRIVATE KEY of all ${count} wallet${plural}.`,
+      covers: 'It is the source wallet and the destination wallets.',
+    };
+  }
+  const word = tierWord(role);
+  if (kind === 'selected') {
+    return {
+      title: `This downloads the PRIVATE KEY of ${count} selected wallet${plural}.`,
+      covers: `It is only the ${count} wallet${plural} you ticked — ${tabCount - count} other wallet(s) are NOT in this file.`,
+    };
+  }
+  if (kind === 'role') {
+    return {
+      title: `This downloads the PRIVATE KEY of ${count} ${word} wallet${plural}.`,
+      covers:
+        word === 'dev'
+          ? 'It is the dev wallet only — no bundle wallets.'
+          : 'It is the bundle wallets only — the dev wallet is not in this file.',
+    };
+  }
+  return {
+    title: `This downloads the PRIVATE KEY of all ${count} wallet${plural}.`,
+    covers: 'It is every wallet on this account: the dev wallet and the bundle wallets.',
+  };
+}
+
+/**
  * The filename of a key export: {count}pcs-MONTRA-{what}-{date}.{ext},
  * e.g. 25pcs-MONTRA-bundle-wallets-2026-09-11.xlsx.
  *
@@ -81,16 +135,29 @@ export function tierWord(role) {
  * its qualifier in front ("selected").
  *
  * NOT tierWord. That hands an unknown role back raw, which a dialog sentence can
- * survive and a filename cannot. Only dev and bundle ever become a word.
+ * survive and a filename cannot. Only the scope's own roles ever become a word.
  *
  * The date is UTC, like the exportedAt it is normally handed.
  */
-export function backupFileName({ wallets = [], qualifier = '', ext = 'json', date = new Date() } = {}) {
+export function backupFileName({ wallets = [], qualifier = '', ext = 'json', date = new Date(), scope = 'launch' } = {}) {
   const list = wallets || [];
   const held = new Set(list.map((w) => w?.role));
   const only = held.size === 1 ? [...held][0] : undefined;
-  const kind = only === 'dev' ? 'dev' : only === 'bundle' ? 'bundle' : '';
+  const transfer = scope === 'transfer';
+  const kind = transfer
+    ? only === 'source'
+      ? 'source'
+      : only === 'dest'
+        ? 'destination'
+        : ''
+    : only === 'dev'
+      ? 'dev'
+      : only === 'bundle'
+        ? 'bundle'
+        : '';
   const noun = list.length === 1 ? 'wallet' : 'wallets';
-  const what = [qualifier || (kind ? '' : 'all'), kind, noun].filter(Boolean).join('-');
+  // A mixed file names its scope on transfer ("transfer-wallets"); launch keeps "all".
+  const lead = kind ? qualifier : transfer ? [qualifier, 'transfer'].filter(Boolean).join('-') : qualifier || 'all';
+  const what = [lead, kind, noun].filter(Boolean).join('-');
   return `${list.length}pcs-MONTRA-${what}-${date.toISOString().slice(0, 10)}.${ext}`;
 }

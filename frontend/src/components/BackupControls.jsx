@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { downloadBackup } from '../api.js';
 import { Busy } from './Section.jsx';
 import Modal from './Modal.jsx';
-import { resolveBackupScope, tierWord } from './backupScope.js';
+import { assertBackupScope, describeBackup, resolveBackupScope } from './backupScope.js';
 
 /**
  * "Download backup": the dev and bundle wallets' private keys, in one file, for
@@ -31,7 +31,7 @@ import { resolveBackupScope, tierWord } from './backupScope.js';
  *   role       one tier only ('dev' or 'bundle'; 'source' or 'dest' on transfer).
  *   walletIds  exactly these ids (the ticked rows). Wins over role.
  */
-export default function BackupControls({
+function ScopedBackupControls({
   scope,
   wallets,
   report,
@@ -46,9 +46,7 @@ export default function BackupControls({
 
   const { kind, wallets: covered, tabCount } = resolveBackupScope(wallets, { scope, role, walletIds });
   const count = covered.length;
-  const transfer = scope === 'transfer';
-  const word = transfer && role === 'dest' ? 'destination' : tierWord(role);
-  const plural = count === 1 ? '' : 's';
+  const { title, covers } = describeBackup({ scope, kind, count, tabCount, role });
 
   async function run(format) {
     setBusy(true);
@@ -60,23 +58,6 @@ export default function BackupControls({
       setBusy(false);
     }
   }
-
-  const title =
-    kind === 'selected'
-      ? `This downloads the PRIVATE KEY of ${count} selected wallet${plural}.`
-      : kind === 'role'
-        ? `This downloads the PRIVATE KEY of ${count} ${word} wallet${plural}.`
-        : `This downloads the PRIVATE KEY of all ${count} wallet${plural}.`;
-
-  // Exactly which keys are in the file, said in the file's own terms.
-  const covers =
-    kind === 'selected'
-      ? `It is only the ${count} wallet${plural} you ticked — ${tabCount - count} other wallet(s) are NOT in this file.`
-      : kind === 'role'
-        ? word === 'dev'
-          ? 'It is the dev wallet only — no bundle wallets.'
-          : 'It is the bundle wallets only — the dev wallet is not in this file.'
-        : 'It is every wallet on this account: the dev wallet and the bundle wallets.';
 
   return (
     <>
@@ -131,4 +112,22 @@ export default function BackupControls({
       </Modal>
     </>
   );
+}
+
+/**
+ * A missing or unknown scope degrades to a disabled button: a render-time throw
+ * would unmount the whole console. The pure helpers and downloadBackup still
+ * throw, so nothing can be exported without a scope.
+ */
+export default function BackupControls(props) {
+  try {
+    assertBackupScope(props.scope);
+  } catch (err) {
+    return (
+      <button className="ghost" disabled title={err.message}>
+        {props.label || 'Download backup'}
+      </button>
+    );
+  }
+  return <ScopedBackupControls {...props} />;
 }
