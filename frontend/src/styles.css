@@ -403,7 +403,7 @@
      landed its hairline on half-pixels. The height is a token now, and the
      controls that cannot compute their way to it are held at it.
      --control-h-dense is the same invariant inside a table cell, where the
-     padding drops to 2px. */
+     padding drops to 3px (3 + 3 + 22 + 2 = 30). */
   --control-h: 38px;
   --control-h-dense: 30px;
 
