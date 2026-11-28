@@ -161,7 +161,7 @@ export default function SellPanel({ step, token, setToken, wallets, quote, dryRu
           aria-label="percent of each wallet's tokens to sell"
           onChange={(e) => setPct(Number(e.target.value))}
         />
-        <b>{pct}%</b>
+        <b className="mono">{pct}%</b>
         {[25, 50, 100].map((p) => (
           <button key={p} type="button" className={pct === p ? 'quiet is-on' : 'quiet'} onClick={() => setPct(p)}>
             {p}%
