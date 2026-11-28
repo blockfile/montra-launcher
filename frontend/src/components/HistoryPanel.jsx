@@ -19,7 +19,9 @@ export default function HistoryPanel({ entries, explorer = '' }) {
     <Section title="History">
       <div className="history">
         {entries.map((e, i) => {
-          const label = (e.params && e.params.symbol) || e.token;
+          const symbol = e.params && e.params.symbol;
+          // With no symbol the label is the token address, a machine value, so it takes the data face.
+          const label = symbol || (e.token ? <span className="mono">{e.token}</span> : null);
           return (
             <div key={`${e.at}-${i}`}>
               <span className="mono">{String(e.at).replace('T', ' ').slice(0, 19)}</span> · {label}
