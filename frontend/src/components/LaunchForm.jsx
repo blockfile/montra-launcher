@@ -326,7 +326,9 @@ export default function LaunchForm({ step, menu, quote, quotes, setQuote, wallet
                       <td className="addr">
                         <Address value={w.address} />
                       </td>
-                      <td>{showUnits(w.quote, quote.decimals)}</td>
+                      <td>
+                        <span className="bal">{showUnits(w.quote, quote.decimals)}</span>
+                      </td>
                       <td>
                         <input
                           className="fund-input"

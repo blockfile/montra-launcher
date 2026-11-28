@@ -142,7 +142,9 @@ export default function SellPanel({ step, token, setToken, wallets, quote, dryRu
                 <td className="addr">
                   <Address value={w.address} /> {w.role === 'dev' ? <span className="hint">dev</span> : null}
                 </td>
-                <td>{valid ? showUnits(w.token, 18) : '—'}</td>
+                <td>
+                  <span className="bal">{valid ? showUnits(w.token, 18) : '—'}</span>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -257,8 +259,14 @@ export default function SellPanel({ step, token, setToken, wallets, quote, dryRu
                         <span className={`job-cell ${o.tone}`}>{o.label}</span>
                         {r && r.error ? <div className="hint">{r.error}</div> : null}
                       </td>
-                      <td>{amountIn && amountIn !== '0' ? showUnits(amountIn, 18) : '—'}</td>
-                      <td>{r && r.received !== null && r.received !== undefined ? showUnits(r.received, quote.decimals) : '—'}</td>
+                      <td>
+                        <span className="bal">{amountIn && amountIn !== '0' ? showUnits(amountIn, 18) : '—'}</span>
+                      </td>
+                      <td>
+                        <span className="bal">
+                          {r && r.received !== null && r.received !== undefined ? showUnits(r.received, quote.decimals) : '—'}
+                        </span>
+                      </td>
                     </tr>
                   );
                 })}

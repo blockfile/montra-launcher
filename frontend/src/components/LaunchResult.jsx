@@ -174,8 +174,14 @@ export default function LaunchResult({ step, jobId, onToken, onGone, report }) {
                         <td>
                           <span className={`job-cell ${apr.tone}`}>{apr.label}</span>
                         </td>
-                        <td>{rb && rb.tokens !== null && rb.tokens !== undefined ? showUnits(rb.tokens, 18) : '—'}</td>
-                        <td>{rb ? pct(rb.pctOfSupply) : '—'}</td>
+                        <td>
+                          <span className="bal">
+                            {rb && rb.tokens !== null && rb.tokens !== undefined ? showUnits(rb.tokens, 18) : '—'}
+                          </span>
+                        </td>
+                        <td>
+                          <span className="bal">{rb ? pct(rb.pctOfSupply) : '—'}</span>
+                        </td>
                       </tr>
                     );
                   })}

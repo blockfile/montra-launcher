@@ -266,7 +266,9 @@ export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, r
                     <td className="addr">
                       <Address value={w.address} />
                     </td>
-                    <td>{showUnits(w.hype)}</td>
+                    <td>
+                      <span className="bal">{showUnits(w.hype)}</span>
+                    </td>
                     <td>
                       <input
                         className="fund-input"
@@ -276,7 +278,11 @@ export default function FundPanel({ step, dev, wallets, quote, dryRun, reload, r
                         onChange={(e) => setEntry(w.id, { hype: e.target.value })}
                       />
                     </td>
-                    {erc20 && <td>{showUnits(w.quote, decimals)}</td>}
+                    {erc20 && (
+                      <td>
+                        <span className="bal">{showUnits(w.quote, decimals)}</span>
+                      </td>
+                    )}
                     {erc20 && (
                       <td>
                         <input

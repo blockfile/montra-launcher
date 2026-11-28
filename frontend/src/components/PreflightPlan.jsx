@@ -82,13 +82,21 @@ export default function PreflightPlan({ plan }) {
                     <Address value={b.address} />
                   </td>
                   <td>
-                    {amt(b.amountIn)} {q.symbol}
+                    <span className="bal">{amt(b.amountIn)}</span> {q.symbol}
                   </td>
                   <td>
-                    {b.expectedOut === null ? 'priced at send time' : `${showUnits(b.expectedOut, 18)} tokens`}
+                    {b.expectedOut === null ? (
+                      'priced at send time'
+                    ) : (
+                      <>
+                        <span className="bal">{showUnits(b.expectedOut, 18)}</span> tokens
+                      </>
+                    )}
                     {b.estimate && b.expectedOut !== null ? <span className="hint"> · estimate</span> : null}
                   </td>
-                  <td>{b.pctOfSupply === null ? '—' : pct(b.pctOfSupply)}</td>
+                  <td>
+                    <span className="bal">{b.pctOfSupply === null ? '—' : pct(b.pctOfSupply)}</span>
+                  </td>
                 </tr>
               ))}
             </tbody>
