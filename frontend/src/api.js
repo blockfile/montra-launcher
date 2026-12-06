@@ -34,7 +34,8 @@ export function getApiKey() {
 }
 
 export function setApiKey(key) {
-  apiKey = key || '';
+  // Trimmed: a pasted key often carries a space or a line break, and the server compares exactly.
+  apiKey = String(key || '').trim();
   try {
     if (apiKey) sessionStorage.setItem(STORAGE_KEY, apiKey);
     else sessionStorage.removeItem(STORAGE_KEY);
