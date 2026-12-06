@@ -9,6 +9,8 @@
 // so this keeps the link off the chain only; anyone who asks Relay can see it.
 //
 // One wallet at a time, in order:
+//   0. in Top up mode, read the wallet's balance: one already holding the amount is skipped, and
+//      otherwise only what it is missing is asked for;
 //   1. quote, and check the deposit Relay asks for (chain, sender, recipient, amount, fee, a plain
 //      transfer to the deposit address) before anything is signed;
 //   2. record the Relay request on the job BEFORE signing, so a crash cannot lose it;
@@ -16,11 +18,14 @@
 //   4. wait until Relay reports the fill. Only `success` and `refund` are final, and `failure` is
 //      final only once Relay says its refund failed too (Relay's GET /intents/status/v3 docs).
 // Any error ends the job as failed, as jobs/fund.js does, so Resume can carry on. Resume never asks
-// for a new quote for a wallet whose deposit was mined, dropped, or may still land.
+// for a new quote for a wallet whose deposit was mined, dropped, or may still land. A new send or
+// another job's Resume to a wallet Relay may still be paying is refused by the route
+// (assertNoUnfinishedRelay, below).
 
 const { getAddress } = require('ethers');
 const { runStep } = require('./steps');
 const { GAS } = require('../montra/trade');
+const { formatUnits } = require('../../../shared/units');
 
 const NATIVE = '0x0000000000000000000000000000000000000000';
 const MINUTE = 60_000;
@@ -243,16 +248,32 @@ async function runRelayFund(ctx, handle, { keystore, scope }) {
       continue;
     }
 
+    // Top up: the row is what the wallet should hold, so only what it is missing is sent. The balance
+    // is read before the wallet's turn in the pacing, so a wallet already full costs no wait. Until the
+    // quote, only a payment from outside this app can change it: the runner lock keeps this app's
+    // other jobs off these wallets, and the route refused the send if Relay may still be paying one.
+    let sendWei = amountWei;
+    if (data.mode === 'topup') {
+      const held = wei(await ctx.read.call('eth_getBalance', [target.address, 'latest']));
+      if (held >= amountWei) {
+        setRecord(target.walletId, { walletId: target.walletId, address: target.address, amountWei: '0', targetWei: amountWei.toString(), heldWei: held.toString(), status: 'skipped' }, { replace: true });
+        handle.log(`${target.address} already holds ${formatUnits(held, 18, 6)} HYPE, at least the ${formatUnits(amountWei, 18, 6)} to top up to; nothing is sent.`);
+        continue;
+      }
+      sendWei = amountWei - held;
+    }
+
     await pace();
     if (handle.shouldStop()) return;
-    const relayQuote = await quote(target, amountWei);
+    const relayQuote = await quote(target, sendWei);
     if (!relayQuote) return; // stopped during a backoff
     quoted = true;
-    const deposit = depositOf(relayQuote, { source: source.address, recipient: target.address, amountWei, chainId: cfg.chainId, ...limits });
+    const deposit = depositOf(relayQuote, { source: source.address, recipient: target.address, amountWei: sendWei, chainId: cfg.chainId, ...limits });
     setRecord(target.walletId, {
       walletId: target.walletId,
       address: target.address,
-      amountWei: amountWei.toString(),
+      amountWei: sendWei.toString(),
+      ...(sendWei !== amountWei ? { targetWei: amountWei.toString(), heldWei: (amountWei - sendWei).toString() } : {}),
       depositWei: deposit.tx.value.toString(),
       requestId: deposit.requestId,
       depositAddress: deposit.depositAddress,
@@ -274,4 +295,40 @@ async function runRelayFund(ctx, handle, { keystore, scope }) {
   }
 }
 
-module.exports = { runRelayFund, _private: { requestQuote, depositOf, verdictOf } };
+// Statuses after which Relay pays a wallet nothing more for that request.
+const DONE = new Set(['success', 'refund', 'failure', 'skipped', 'dry-run']);
+
+// Relay may still pay this wallet: the deposit was mined or may still land, and the record does not
+// say Relay finished. A deposit refused, reverted or dropped never reached Relay.
+function mayStillPay(rec, step) {
+  if (!rec || DONE.has(rec.status)) return false;
+  return Boolean(step && (step.status === 'mined' || ((step.status === 'signed' || step.status === 'sent') && step.raw)));
+}
+
+/**
+ * Refuse (409) a send to any of `addresses` while an earlier Relay send may still pay it: its
+ * deposit landed (or may), and Relay has not reported the request paid, refunded or failed for good.
+ * A deposit already on Relay's side is invisible to the pending-send guard (it was mined) and to the
+ * balance (Relay has not paid yet), so without this a new send, or a top up, would pay the wallet a
+ * second time once Relay fills the first. Relay is asked before refusing, so a job that cannot be
+ * resumed blocks only until Relay finishes; an unreadable answer refuses. `exceptJobId` is the job
+ * being resumed, whose own records are its own business.
+ */
+async function assertNoUnfinishedRelay(ctx, user, addresses, { exceptJobId } = {}) {
+  const wanted = new Set(addresses.map((a) => String(a).toLowerCase()));
+  for (const job of ctx.jobs.list(user, { limit: Infinity })) {
+    if (job.type !== 'fund' || !job.data || !job.data.relay || job.id === exceptJobId) continue;
+    for (const [walletId, rec] of Object.entries(job.data.relayResults || {})) {
+      const target = (job.data.targets || []).find((x) => x.walletId === walletId);
+      const address = (rec && rec.address) || (target && target.address);
+      if (!address || !wanted.has(String(address).toLowerCase())) continue;
+      if (!mayStillPay(rec, (job.steps || {})[`hype:${walletId}`])) continue;
+      const now = await readStatus(ctx, rec.requestId);
+      if (verdictOf(now) !== 'pending') continue;
+      const next = job.status === 'running' ? 'That job is still waiting for it' : 'Resume that job to wait for it';
+      throw Object.assign(new Error(`${address}: an earlier send (job ${job.id}) paid Relay a deposit for this wallet, and Relay has not reported paying it yet (request ${rec.requestId}, status ${now ? now.status : 'unreadable'}). ${next}; a new send now could pay this wallet twice.`), { status: 409 });
+    }
+  }
+}
+
+module.exports = { runRelayFund, assertNoUnfinishedRelay, _private: { requestQuote, depositOf, verdictOf } };

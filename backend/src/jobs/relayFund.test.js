@@ -7,8 +7,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { Wallet, getAddress } = require('ethers');
-const { runRelayFund } = require('./relayFund');
+const { runRelayFund, assertNoUnfinishedRelay } = require('./relayFund');
 const { fakeFetch } = require('../../test/helpers/fakeFetch');
+const { fakeRpc } = require('../../test/helpers/fakeRpc');
 
 const BASE = 'https://relay.test';
 const ZERO = '0x0000000000000000000000000000000000000000';
@@ -93,17 +94,18 @@ function relay({ quotes, statuses, now }) {
       if (!m) return undefined;
       calls.statuses.push(m[1]);
       const queue = statuses[m[1]] || [status('waiting')];
-      return { json: queue.length > 1 ? queue.shift() : queue[0] };
+      const answer = queue.length > 1 ? queue.shift() : queue[0];
+      return answer && answer.http ? answer.http : { json: answer }; // { http } is a raw response, e.g. a 500
     },
   ]);
   return { fetchImpl, calls };
 }
 
-function setup({ targets, steps = {}, relayResults, quotes = {}, statuses = {}, apiKey, dryRun = false, sendFails, config = {}, startAt = 0, stopWhen = () => false }) {
+function setup({ targets, mode = 'exact', balances = {}, readFails, steps = {}, relayResults, quotes = {}, statuses = {}, apiKey, dryRun = false, sendFails, config = {}, startAt = 0, stopWhen = () => false }) {
   let clock = startAt;
   const sends = [];
   const sleeps = [];
-  const job = { id: 'j', data: { quote: ZERO, mode: 'exact', scope: 'transfer', relay: true, sourceAddress: SRC, targets, dryRun }, steps, log: [] };
+  const job = { id: 'j', data: { quote: ZERO, mode, scope: 'transfer', relay: true, sourceAddress: SRC, targets, dryRun }, steps, log: [] };
   if (relayResults) job.data.relayResults = relayResults;
   const handle = { get: () => job, update: (m) => m(job), shouldStop: () => stopWhen({ sleeps, clock }), log: (message) => job.log.push(message) };
   const { fetchImpl, calls } = relay({ quotes, statuses, now: () => clock });
@@ -116,6 +118,13 @@ function setup({ targets, steps = {}, relayResults, quotes = {}, statuses = {}, 
       ...config,
     },
     fetchImpl,
+    // What each destination holds now, for Top up (anything not listed holds nothing).
+    read: fakeRpc({
+      eth_getBalance: ([address]) => {
+        if (readFails) throw readFails;
+        return `0x${(balances[getAddress(address)] || 0n).toString(16)}`;
+      },
+    }),
     now: () => clock,
     sleep: async (ms) => { sleeps.push(ms); clock += ms; },
     sender: {
@@ -138,7 +147,7 @@ function setup({ targets, steps = {}, relayResults, quotes = {}, statuses = {}, 
     },
   };
   const keystore = { signer: (id) => keys[id] };
-  return { ctx, job, sends, sleeps, calls, statuses, run: () => runRelayFund(ctx, handle, { keystore, scope: { source: 'src' } }) };
+  return { ctx, job, sends, sleeps, calls, statuses, reads: ctx.read.calls, run: () => runRelayFund(ctx, handle, { keystore, scope: { source: 'src' } }) };
 }
 
 const record = (w, extra) => ({ walletId: w, address: keys[w].address, amountWei: E('0.05').toString(), depositWei: (E('0.05') + FEE).toString(), requestId: R[w], depositAddress: DEP[w], ...extra });
@@ -419,4 +428,136 @@ test('10 and 24 wallets: each is quoted once, in order, paid once through its ow
     for (const a of at) assert.ok(at.filter((b) => b >= a && b < a + 60000).length <= 4, `${n}: more than 4 quotes in the minute from ${a}`);
     assert.equal(at[at.length - 1], lastAt);
   }
+});
+
+// --- Top up: each destination is sent only what it is missing ---
+
+const W3 = keys.w3.address;
+
+test('exact sends the amount asked for whatever the destination holds, and reads no balance', async () => {
+  const s = setup({
+    targets: [t('w1', '0.05')],
+    balances: { [W1]: E('1') },
+    quotes: { [W1]: [ok('w1', '0.05')] },
+    statuses: { [R.w1]: [success('w1')] },
+  });
+  await s.run();
+  assert.deepEqual(s.calls.quotes.map((q) => q.body.amount), [E('0.05').toString()]);
+  assert.equal(s.reads.length, 0);
+});
+
+test('top up: each destination is quoted and paid only what it is missing; one already holding the amount is neither quoted nor paid, and costs no wait', async () => {
+  const s = setup({
+    mode: 'topup',
+    targets: [t('w1', '0.05'), t('w2', '0.1'), t('w3', '0.05')],
+    balances: { [W1]: E('0.02'), [W2]: E('0.1') }, // w3 holds nothing
+    quotes: { [W1]: [ok('w1', '0.03')], [W3]: [ok('w3', '0.05')] },
+    statuses: { [R.w1]: [success('w1')], [R.w3]: [success('w3')] },
+  });
+  await s.run();
+  assert.deepEqual(s.calls.quotes.map((q) => [q.body.recipient, q.body.amount]), [[W1, E('0.03').toString()], [W3, E('0.05').toString()]]);
+  assert.deepEqual(s.sends.map((x) => [x.tx.to, x.tx.value]), [[DEP.w1, E('0.03') + FEE], [DEP.w3, E('0.05') + FEE]]);
+  assert.deepEqual(s.sleeps, [4000]); // one gap, between w1 and w3; the skipped w2 waited for nothing
+  const r = s.job.data.relayResults;
+  assert.deepEqual([r.w1.amountWei, r.w1.status], [E('0.03').toString(), 'success']);
+  assert.deepEqual([r.w2.status, r.w2.heldWei, r.w2.amountWei], ['skipped', E('0.1').toString(), '0']);
+  assert.equal(s.job.steps['hype:w2'], undefined);
+  assert.ok(s.job.log.some((m) => m.includes(W2) && /already holds/.test(m)), s.job.log.join('\n'));
+});
+
+test('top up: on Resume a deposit already made is never re-planned from the balance, even once the fill shows in it', async () => {
+  const s = setup({
+    mode: 'topup',
+    targets: [t('w1', '0.05')],
+    balances: { [W1]: E('0.05') },
+    steps: { 'hype:w1': { status: 'mined', hash: '0xdep', nonce: 0, raw: '0xraw', kind: 'transfer', from: SRC } },
+    relayResults: { w1: record('w1', { amountWei: E('0.03').toString(), status: 'deposited', quotedAt: -120000 }) },
+    statuses: { [R.w1]: [success('w1')] },
+  });
+  await s.run();
+  assert.equal(s.calls.quotes.length, 0);
+  assert.equal(s.sends.length, 0);
+  assert.equal(s.reads.length, 0);
+  assert.deepEqual([s.job.data.relayResults.w1.status, s.job.data.relayResults.w1.amountWei], ['success', E('0.03').toString()]);
+});
+
+test('top up: a balance that cannot be read stops the job before that wallet is quoted or paid', async () => {
+  const s = setup({
+    mode: 'topup',
+    targets: [t('w1', '0.05')],
+    readFails: new Error('read node down'),
+    quotes: { [W1]: [ok('w1', '0.05')] },
+  });
+  await assert.rejects(s.run(), /read node down/);
+  assert.equal(s.calls.quotes.length, 0);
+  assert.equal(s.sends.length, 0);
+});
+
+// --- The double-pay guard: no new send to a wallet Relay may still be paying ---
+
+const MINED = { status: 'mined', hash: '0xdep', nonce: 0, raw: '0xraw', kind: 'transfer', from: SRC };
+const relayJob = (id, w, rec, step) => ({ id, type: 'fund', status: 'failed', data: { relay: true, targets: [t(w, '0.05')], relayResults: { [w]: record(w, rec) } }, steps: step ? { [`hype:${w}`]: step } : {} });
+
+function guard(jobs, statuses = {}) {
+  const { fetchImpl, calls } = relay({ quotes: {}, statuses, now: () => 0 });
+  const ctx = { config: { relayApiUrl: BASE }, fetchImpl, jobs: { list: (user, opts) => { assert.equal(user, 'u'); assert.equal(opts.limit, Infinity); return jobs; } } };
+  return { calls, check: (addresses, opts) => assertNoUnfinishedRelay(ctx, 'u', addresses, opts) };
+}
+
+test('guard: a new send to a wallet whose earlier Relay deposit landed but is not reported paid is a 409 naming the wallet, the job and the request', async () => {
+  const g = guard([relayJob('old', 'w1', { status: 'deposited' }, MINED)], { [R.w1]: [status('waiting')] });
+  await assert.rejects(g.check([W2, W1]), (err) => {
+    assert.equal(err.status, 409);
+    for (const part of [W1, 'old', R.w1, 'waiting']) assert.ok(err.message.includes(part), `${part} missing from: ${err.message}`);
+    assert.match(err.message, /Resume/);
+    assert.match(err.message, /twice/);
+    return true;
+  });
+  assert.deepEqual(g.calls.statuses, [R.w1]);
+});
+
+test('guard: which earlier records block a new send to the same wallet, and which do not', async () => {
+  const refused = [
+    ['deposit mined, Relay still waiting', { status: 'deposited' }, MINED, [status('waiting')]],
+    ['deposit mined, Relay reports a failure it may still refund', { status: 'deposited' }, MINED, [status('failure')]],
+    ['deposit mined before its record said so', { status: 'quoted' }, MINED, [status('pending')]],
+    ['deposit sent, not yet mined', { status: 'deposited' }, { ...MINED, status: 'sent' }, [status('waiting')]],
+    ['deposit mined, Relay unreadable', { status: 'deposited' }, MINED, [{ http: { status: 500, json: {} } }]],
+    ['deposit mined, a success with no fill hash yet', { status: 'deposited' }, MINED, [status('success')]],
+  ];
+  for (const [why, rec, step, answers] of refused) {
+    const g = guard([relayJob('old', 'w1', rec, step)], { [R.w1]: answers });
+    await assert.rejects(g.check([W1]), (err) => err.status === 409, why);
+  }
+
+  const allowed = [
+    ['Relay paid it, not yet recorded', { status: 'deposited' }, MINED, [success('w1')]],
+    ['Relay refunded it, not yet recorded', { status: 'deposited' }, MINED, [status('refund')]],
+    ['Relay failed and could not refund', { status: 'deposited' }, MINED, [status('failure', { refundFailReason: 'REFUND_FAILED' })]],
+    ['recorded paid', { status: 'success' }, MINED, null],
+    ['recorded refunded', { status: 'refund' }, MINED, null],
+    ['recorded failed', { status: 'failure' }, MINED, null],
+    ['top up skipped it', { status: 'skipped' }, null, null],
+    ['dry run', { status: 'dry-run' }, { status: 'signed', hash: '0xdep', nonce: 0, dryRun: true, kind: 'transfer', from: SRC }, null],
+    ['quoted, never signed', { status: 'quoted' }, null, null],
+    ['deposit refused by the RPC', { status: 'quoted' }, { status: 'refused', kind: 'transfer', from: SRC }, null],
+    ['deposit dropped', { status: 'deposited' }, { ...MINED, status: 'dropped' }, null],
+    ['deposit reverted', { status: 'deposited' }, { ...MINED, status: 'reverted' }, null],
+  ];
+  for (const [why, rec, step, answers] of allowed) {
+    const g = guard([relayJob('old', 'w1', rec, step)], answers ? { [R.w1]: answers } : {});
+    await g.check([W1]);
+    if (!answers) assert.deepEqual(g.calls.statuses, [], `${why}: Relay was asked for nothing`);
+  }
+});
+
+test('guard: a wallet the earlier job never paid, a job that is not a Relay send, and the job being resumed itself do not block', async () => {
+  const launch = { id: 'launch', type: 'fund', status: 'failed', data: { targets: [t('w1', '0.05')] }, steps: { 'hype:w1': MINED } };
+  const sweep = { id: 'sweep', type: 'sweep', status: 'failed', data: { walletIds: ['w1'] }, steps: { 'hype:w1': MINED } };
+  const old = relayJob('old', 'w1', { status: 'deposited' }, MINED);
+  const g = guard([launch, sweep, old], { [R.w1]: [status('waiting')] });
+  await g.check([W2]);
+  await g.check([W1.toLowerCase(), W2], { exceptJobId: 'old' });
+  assert.deepEqual(g.calls.statuses, []);
+  await assert.rejects(g.check([W1.toLowerCase()]), (err) => err.status === 409);
 });

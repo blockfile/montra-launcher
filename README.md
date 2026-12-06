@@ -115,7 +115,10 @@ If that job still has a send that may land, every new fund and sweep from the sa
 
 The Transfer tab moves HYPE between wallets of its own: a source wallet and destination wallets, kept apart from the Launch tab's dev and bundle wallets. Nothing on one tab touches the other's wallets.
 
-- **Send** pays the destinations one to many **through Relay** (relay.link). For each destination, the source pays a Relay deposit address, and a Relay solver then pays the destination the exact amount shown. HYPE only, Exact only. Relay's fee and the gas come out of the source on top of the amounts. On 2026-11-29 the fee was about 0.000465 HYPE per wallet, whatever the amount.
+- **Send** pays the destinations one to many **through Relay** (relay.link). For each destination, the source pays a Relay deposit address, and a Relay solver then pays the destination. HYPE only. Relay's fee and the gas come out of the source on top of the amounts. On 2026-11-29 the fee was about 0.000465 HYPE per wallet, whatever the amount.
+  - **Exact** has Relay deliver the amount shown, whatever the wallet already holds.
+  - **Top up to** reads each destination's balance just before its turn. Relay delivers only what the wallet is missing. A wallet that already holds the amount is skipped: no quote, no deposit, no fee.
+- **No wallet is paid twice by a second send.** A new send, or a Resume, is refused (409) for any wallet an earlier send's Relay deposit landed for, as long as Relay has not reported that wallet paid. The message names the earlier job; Resume it. The console asks Relay before refusing, so once Relay has paid, refunded or given up, the wallet is free again, even if the earlier job is never resumed.
 - **A wallet counts as paid only once Relay reports the fill.** The job waits for it (up to `RELAY_STATUS_TIMEOUT_MS`, default 2 minutes) before it quotes the next wallet.
   - If Relay refunds a deposit, the refund goes back to the source and the job stops. Resume skips the refunded wallet and pays the rest; start a new send for it.
   - If Relay is still working when the wait ends, the job fails. Resume checks again. It never pays a wallet twice.

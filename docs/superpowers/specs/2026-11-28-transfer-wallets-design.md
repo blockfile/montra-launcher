@@ -204,8 +204,8 @@ direct record. The Launch tab is unchanged: its dev wallet still funds the bundl
 (`jobs/fund.js`), and the scope isolation of §1 still keeps the two tabs' wallets apart.
 
 **What.** `POST /transfer/fund` in the `transfer` scope creates a fund job with `data.relay: true`,
-run by `jobs/relayFund.js`. HYPE only and Exact only; any other quote or Top up is a 400. One wallet
-at a time:
+run by `jobs/relayFund.js`. HYPE only; any other quote is a 400. Exact and Top up are both taken (Top up
+since the second amendment below). One wallet at a time:
 
 1. Quote Relay (Elysium to Elysium, HYPE to HYPE, `EXACT_OUTPUT`, `useDepositAddress`, `strict`,
    refunds to the source). With `RELAY_API_KEY` set the quote goes to `/quote/v3`, otherwise to
@@ -235,3 +235,24 @@ signed and nothing is broadcast; no fill is awaited.
 **What it does not hide.** Relay's public API and explorer list the source (`user`) and the
 `recipient` of every request. The sweep (§3.2) stays a direct transfer from each destination to the
 source.
+
+**Second amendment (2026-11-29): Top up, and no second send to a wallet Relay is still paying.**
+The operator asked for a check that a wallet is not funded again.
+
+- **Top up.** Before a wallet's turn in the pacing, the job reads its balance.
+  - A wallet already holding the row's amount is skipped: no quote, no deposit. Its record is
+    `status: 'skipped'` with `heldWei`.
+  - Otherwise Relay is quoted for the difference only. The record's `amountWei` is that difference,
+    and it also keeps `targetWei` and `heldWei`.
+  - A balance that cannot be read fails the job before that wallet is quoted.
+  - Resume never re-plans a deposit that may land or has landed from the balance, as on the Launch tab.
+- **The double-pay guard** (`assertNoUnfinishedRelay`). `POST /transfer/fund` and the resume route
+  refuse (409) a wallet that another Relay fund job may still pay. That is a job whose record for the
+  wallet is not final (`success`, `refund`, `failure`, `skipped`, `dry-run`) and whose deposit step
+  is mined, or signed or sent with its bytes.
+  - Neither existing guard sees this case. The pending-send guard ignores a mined deposit, and the
+    balance does not include a fill Relay has not made.
+  - Relay's status is read before refusing. A request Relay reports paid, refunded or failed for good
+    does not block, so a job that can no longer be resumed blocks only until Relay finishes. An
+    unreadable status refuses.
+  - On resume, the job's own records are excluded, and so are its wallets that are already final.
