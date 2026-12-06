@@ -100,7 +100,9 @@ function randomPrivateKey() {
 // after the launch lands, at most MAX_WALLETS of them (checked in routes/wallets.js).
 // Transfer: 'source' sends to the 'dest' wallets. add() refuses an unknown role, as
 // does setRole().
-const ROLES = new Set(['dev', 'bundle', 'source', 'dest']);
+// 'funder' and 'seed' belong to the Season tab (season/roles.js): neither is a singleton and
+// neither is capped.
+const ROLES = new Set(['dev', 'bundle', 'source', 'dest', 'funder', 'seed']);
 // One dev and one source wallet per user: each is its scope's funding source, and a
 // second one would make "the dev wallet" / "the source wallet" ambiguous.
 const SINGLETON_ROLES = new Set(['dev', 'source']);
