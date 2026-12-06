@@ -23,6 +23,14 @@ const COPY = {
     title: 'Sweep back to the dev wallet?',
     real: 'This moves real funds out of the selected wallets.',
   },
+  // The Launch tab with its Route set to Relay.
+  launchRelay: {
+    lede: 'Each wallet pays its HYPE to Relay, and a Relay solver pays the dev wallet, so on chain the dev wallet is not paid by the wallets. Relay itself still lists who paid whom. A wallet holding too little for Relay is left as it is and named. About four wallets a minute.',
+    empty: 'No bundle wallets to sweep.',
+    all: 'select every bundle wallet',
+    title: 'Sweep back to the dev wallet through Relay?',
+    real: 'This moves real funds out of the selected wallets. Relay keeps its fee (about 0.0005 HYPE a wallet) out of what arrives.',
+  },
   transfer: {
     lede: 'Any quote token first, then HYPE down to about zero, back to the source wallet.',
     empty: 'No destination wallets to sweep.',
@@ -39,12 +47,22 @@ const same = (a, b) => String(a).toLowerCase() === String(b).toLowerCase();
  */
 export default function SweepPanel({ scope, step, wallets, quote, token, tokenSymbol, dryRun, reload, report, nums = {} }) {
   const sc = scopeOf(scope);
-  const copy = COPY[sc.name];
   const hasTokenOption = sc.name !== 'transfer';
   const erc20 = Boolean(quote && !quote.native);
   const [picked, setPicked] = useState(() => new Set());
   const [withToken, setWithToken] = useState(true);
   const [withQuote, setWithQuote] = useState(true);
+  // Direct or through Relay, where the scope offers both. Relay carries HYPE only: a token still
+  // goes directly, which shows the link, so choosing Relay unticks the tokens (they can be ticked again).
+  const [via, setVia] = useState(sc.routes.sweep[0]);
+  const chooses = sc.routes.sweep.length > 1;
+  const relay = chooses && via === 'relay';
+  const copy = sc.name === 'launch' && relay ? COPY.launchRelay : COPY[sc.name];
+  const pickRoute = (next) => {
+    setVia(next);
+    setWithToken(next !== 'relay');
+    setWithQuote(next !== 'relay');
+  };
   const [jobId, setJobIdState] = useState(() => loadId(sc.jobKeys.sweep));
   const [busy, setBusy] = useState('');
   const [confirm, setConfirm] = useState(null);
@@ -86,6 +104,7 @@ export default function SweepPanel({ scope, step, wallets, quote, token, tokenSy
     ...(tokenOk && withToken ? { token } : {}),
     ...(erc20 && withQuote ? { quote: quote.address } : {}),
     ...(sc.name === 'transfer' ? { scope: sc.name } : {}),
+    ...(chooses ? { route: via } : {}),
   };
 
   async function act(name, fn) {
@@ -149,6 +168,23 @@ export default function SweepPanel({ scope, step, wallets, quote, token, tokenSy
         <p className="hint">{copy.empty}</p>
       ) : (
         <>
+          {chooses && (
+            <div className="row">
+              <span className="ctl-label">Route</span>
+              <label>
+                <input type="radio" name={`${sc.name}-sweep-route`} checked={via === 'direct'} disabled={running} onChange={() => pickRoute('direct')} /> Direct
+              </label>
+              <label>
+                <input type="radio" name={`${sc.name}-sweep-route`} checked={via === 'relay'} disabled={running} onChange={() => pickRoute('relay')} /> Through Relay
+              </label>
+              <span className="hint">
+                {relay
+                  ? 'HYPE goes through Relay. A token ticked below still goes directly to the dev wallet, which shows the link on chain.'
+                  : 'Direct: each wallet pays the dev wallet, visible on chain. Through Relay: a Relay solver pays it.'}
+              </span>
+            </div>
+          )}
+
           <div className="table-scroll">
             <table className="wallet-list">
               <thead>
@@ -277,12 +313,13 @@ export default function SweepPanel({ scope, step, wallets, quote, token, tokenSy
           ) : (
             <>
               <Fact label="Wallets">{chosen.length}</Fact>
+              {chooses && <Fact label="Route">{relay ? 'Through Relay' : 'Direct'}</Fact>}
               <Fact label="Tokens">
                 {[body.token ? tokenSymbol || shortAddress(body.token) : null, body.quote ? quote.symbol : null]
                   .filter(Boolean)
                   .join(', ') || 'none'}
               </Fact>
-              <Fact label="HYPE">down to about zero</Fact>
+              <Fact label="HYPE">{relay ? 'down to about zero, through Relay; dust is left' : 'down to about zero'}</Fact>
             </>
           )}
         </div>

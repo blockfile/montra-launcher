@@ -25,3 +25,8 @@ test('scopeOf: transfer is transfer, everything else is launch', () => {
   assert.equal(scopeOf(), SCOPES.launch);
   assert.equal(scopeOf('x'), SCOPES.launch);
 });
+
+test('routes: launch offers direct and relay for both, direct first; transfer sends through Relay only and sweeps directly only', () => {
+  assert.deepEqual(SCOPES.launch.routes, { fund: ['direct', 'relay'], sweep: ['direct', 'relay'] });
+  assert.deepEqual(SCOPES.transfer.routes, { fund: ['relay'], sweep: ['direct'] });
+});

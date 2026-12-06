@@ -31,6 +31,19 @@ const COPY = {
     real: 'This sends real funds from the dev wallet.',
     shortTitle: 'The dev wallet is short',
   },
+  // The Launch tab with its Route set to Relay.
+  launchRelay: {
+    lede: 'Fund the bundle wallets through Relay. The dev wallet pays one Relay deposit per wallet, and a Relay solver pays the wallet, so on chain the wallets are not paid by the dev wallet. Relay itself still lists who paid whom. About four wallets a minute; the job can be stopped and resumed without paying a completed wallet twice.',
+    empty: (nums) => `Generate bundle wallets in step ${nums.wallets} on the Launch tab first.`,
+    noSource: (nums) => `No dev wallet yet — generate or import one in step ${nums.dev || 1}.`,
+    modeHint: 'Exact: Relay delivers the amount shown. Top up: only what each wallet is missing, and a wallet already holding it is skipped. Fees and gas are paid by the dev wallet.',
+    sourceOf: "of the dev wallet's",
+    shortIn: 'in the dev wallet. Deposit more, or lower the amounts.',
+    budget: 'Dev wallet',
+    title: 'Fund the bundle wallets through Relay?',
+    real: 'This sends real funds from the dev wallet through Relay. Each wallet receives the amount shown (Exact) or what it is missing of it (Top up); Relay fees (about 0.0005 HYPE a wallet) and gas are paid on top.',
+    shortTitle: 'The dev wallet is short',
+  },
   transfer: {
     lede: 'Send through Relay from the source wallet to the destination wallets. The source pays one Relay deposit per wallet; Relay solvers deliver the requested HYPE. The job can be stopped and resumed without paying a completed wallet twice, and a new send is refused for a wallet Relay is still paying.',
     empty: () => 'Add destination wallets above first.',
@@ -59,8 +72,13 @@ const big = (wei) => BigInt(wei || 0);
  */
 export default function FundPanel({ scope, step, dev, wallets, quote, dryRun, reload, report, nums = {} }) {
   const sc = scopeOf(scope);
-  const copy = COPY[sc.name];
   const erc20 = Boolean(quote && !quote.native);
+  // Direct or through Relay, where the scope offers both. Relay moves HYPE only, so an ERC-20
+  // quote leaves only Direct.
+  const [viaPick, setViaPick] = useState(sc.routes.fund[0]);
+  const chooses = sc.routes.fund.length > 1;
+  const via = chooses ? (erc20 ? 'direct' : viaPick) : sc.routes.fund[0];
+  const copy = sc.name === 'launch' && via === 'relay' ? COPY.launchRelay : COPY[sc.name];
   const decimals = quote ? quote.decimals : 18;
   const symbol = quote ? quote.symbol : 'HYPE';
 
@@ -185,6 +203,7 @@ export default function FundPanel({ scope, step, dev, wallets, quote, dryRun, re
         approveQuote: erc20 && sc.approvesRouter ? approveQuote : false,
         targets: plan.targets,
         ...(sc.name === 'transfer' ? { scope: sc.name } : {}),
+        ...(chooses ? { route: via } : {}),
       });
       setJobId(out.job.id);
       report(dryRun ? 'dry-run fund job started' : 'fund job started');
@@ -236,6 +255,23 @@ export default function FundPanel({ scope, step, dev, wallets, quote, dryRun, re
         <p className="hint">{copy.empty(nums)}</p>
       ) : (
         <>
+          {chooses && (
+            <div className="row">
+              <span className="ctl-label">Route</span>
+              <label>
+                <input type="radio" name={`${sc.name}-fund-route`} checked={via === 'direct'} disabled={running} onChange={() => setViaPick('direct')} /> Direct
+              </label>
+              <label>
+                <input type="radio" name={`${sc.name}-fund-route`} checked={via === 'relay'} disabled={erc20 || running} onChange={() => setViaPick('relay')} /> Through Relay
+              </label>
+              <span className="hint">
+                {erc20
+                  ? `Relay moves HYPE only: with ${symbol} as the quote, the wallets are funded directly.`
+                  : 'Direct: the dev wallet pays each wallet, visible on chain. Through Relay: a Relay solver pays them.'}
+              </span>
+            </div>
+          )}
+
           <div className="row">
             <span className="ctl-label">Mode</span>
             <label>
@@ -465,6 +501,7 @@ export default function FundPanel({ scope, step, dev, wallets, quote, dryRun, re
           ) : (
             <>
               <Fact label="Wallets">{plan.targets.length}</Fact>
+              {chooses && <Fact label="Route">{via === 'relay' ? 'Through Relay' : 'Direct'}</Fact>}
               <Fact label="Mode">{mode === 'topup' ? 'Top up to (sends the difference)' : 'Exact'}</Fact>
               <Fact label="HYPE">{formatUnits(plan.needHype, 18, 6)}</Fact>
               {erc20 && <Fact label={symbol}>{formatUnits(plan.needQuote, decimals, 6)}</Fact>}
