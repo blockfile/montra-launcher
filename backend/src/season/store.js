@@ -144,6 +144,7 @@ function build(file, now) {
 
 // One memo per data directory, so a context built for a test never sees another's stores.
 function createStores({ dataDir, now = Date.now }) {
+  if (!dataDir) throw new Error('the season store needs a data directory (config.dataDir)');
   const dir = path.join(dataDir, 'season');
   const instances = new Map();
   // userId is a slug validated at creation (users.slug), never taken from a request body.

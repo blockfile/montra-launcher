@@ -197,6 +197,10 @@ module.exports = function walletRoutes(ctx) {
   router.delete('/wallets/:id', requireApiKey, (req, res, next) => {
     try {
       const ks = keystoreFor(req.user.id);
+      // Funding and seed wallets are deleted from the Season tab, which first checks that no
+      // campaign pays from the wallet or owes it a transfer (routes/season.js).
+      const target = ks.list().find((w) => w.id === req.params.id);
+      if (target && (target.role === 'funder' || target.role === 'seed')) throw badRequest('this is a Season tab wallet; delete it from the Season tab');
       const out = ks.remove(req.params.id);
       activityFor(req.user.id).record(
         'wallets',

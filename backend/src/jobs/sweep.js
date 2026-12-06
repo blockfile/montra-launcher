@@ -17,9 +17,12 @@ function inFlight(handle, key) {
 
 // job.data = { scope: 'launch'|'transfer' (absent = launch), sourceAddress (absent on older jobs), walletIds, tokens: string[] }
 // `sourceAddress` is the source the job was created for; the resume route refuses any other.
-async function runSweep(ctx, handle, { keystore, scope = SCOPES.launch }) {
+// `destination` (an address) replaces the scope's source, and `beforeWallet(id)` may return the
+// reason a wallet is to be left alone right now: both are the Season tab's funder sweep, which has
+// no scope (routes/season.js).
+async function runSweep(ctx, handle, { keystore, scope = SCOPES.launch, destination, beforeWallet }) {
   const { walletIds, tokens = [] } = handle.get().data;
-  const src = jobSource(keystore, scope).address;
+  const src = destination || jobSource(keystore, scope).address;
   for (const id of walletIds) {
     if (handle.shouldStop()) return;
     const wallet = keystore.signer(id);
@@ -44,6 +47,8 @@ async function runSweep(ctx, handle, { keystore, scope = SCOPES.launch }) {
       await runStep(ctx, handle, hypeKey, { wallet, kind: 'transfer', tx: {} });
       continue;
     }
+    const why = beforeWallet ? await beforeWallet(id) : null;
+    if (why) { handle.log(`${wallet.address} is left alone: ${why}.`); continue; }
     // Read after the token steps have landed.
     const balance = BigInt(await ctx.read.call('eth_getBalance', [wallet.address, 'latest']));
     const fees = await feeFields(ctx.read);

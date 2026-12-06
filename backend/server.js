@@ -18,6 +18,7 @@ function createApp(ctx) {
   api.use(require('./src/routes/launch')(ctx));
   api.use(require('./src/routes/sell')(ctx));
   api.use(require('./src/routes/jobs')(ctx));
+  api.use(require('./src/routes/season')(ctx));
   app.use('/api', api);
   app.use('/api', (req, res) => res.status(404).json({ error: 'not found' }));
   const dist = path.join(__dirname, '..', 'frontend', 'dist');
@@ -40,6 +41,14 @@ async function main() {
   if (chainId !== config.chainId) throw new Error(`RPC answered chain ${chainId}, expected ${config.chainId}`);
   const interrupted = ctx.jobs.markInterrupted();
   if (interrupted.length) console.log(`[montra-launcher] ${interrupted.length} job(s) were interrupted by a restart and need Resume`);
+  // Season campaigns that were running pick up where they left off. Never fatal: a campaign that
+  // cannot be resumed must not keep the console from starting.
+  try {
+    const { resumed, parked } = ctx.season.runner.resumeAll();
+    if (resumed.length || parked.length) console.log(`[montra-launcher] season: ${resumed.length} campaign(s) resumed, ${parked.length} left paused`);
+  } catch (err) {
+    console.error(`[montra-launcher] season campaigns could not be resumed: ${err.message}`);
+  }
   const app = createApp(ctx);
   app.listen(config.port, config.host, () => console.log(`[montra-launcher] http://${config.host}:${config.port} (DRY_RUN=${config.dryRun})`));
 }

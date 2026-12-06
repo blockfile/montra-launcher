@@ -7,7 +7,6 @@
 // Randomised, and why: the count per day (no daily rhythm), the amount at six decimals (no two
 // wallets share a figure, none are round), the gap (no cadence).
 //
-// Ported from pons-launcher backend/src/v4/plan.js; amounts are HYPE, stored as wei strings.
 
 const { parseUnits, formatUnits } = require('../../../shared/units');
 const rng = require('./rng');

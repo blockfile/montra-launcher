@@ -43,12 +43,14 @@ const FINAL = new Set(['success', 'refund', 'failure', 'dust', 'dry-run']);
 const gasReserve = (fees) => GAS.hypeTransfer * fees.maxFeePerGas * 2n;
 
 // job.data = { scope, sourceAddress, walletIds, tokens: string[], relay: true, relayResults }
-async function runRelaySweep(ctx, handle, { keystore, scope = SCOPES.launch }) {
+// `destination` (an address) replaces the scope's source, and `beforeWallet(id)` may return the
+// reason a wallet is to be left alone right now: both are the Season tab's funder sweep.
+async function runRelaySweep(ctx, handle, { keystore, scope = SCOPES.launch, destination, beforeWallet }) {
   const { walletIds, tokens = [] } = handle.get().data;
   const cfg = ctx.config;
   const wait = ctx.sleep || defaultSleep;
   const clock = ctx.now || Date.now;
-  const src = jobSource(keystore, scope).address;
+  const src = destination || jobSource(keystore, scope).address;
   const retries = Number(cfg.relayQuoteRetries ?? 3);
   const backoffMs = Number(cfg.relayQuoteBackoffMs ?? 10000);
   const pollMs = Number(cfg.relayStatusPollMs ?? 3000);
@@ -154,6 +156,8 @@ async function runRelaySweep(ctx, handle, { keystore, scope = SCOPES.launch }) {
       continue;
     }
 
+    const why = beforeWallet ? await beforeWallet(id) : null;
+    if (why) { handle.log(`${wallet.address} is left alone: ${why}.`); continue; }
     // Read after the token steps have landed.
     const balance = BigInt(await ctx.read.call('eth_getBalance', [wallet.address, 'latest']));
     const fees = await feeFields(ctx.read);

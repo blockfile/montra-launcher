@@ -70,6 +70,8 @@ function loadConfig(env = process.env) {
     relayMaxFeeWei: hypeAmount(env, 'RELAY_MAX_FEE_HYPE', '0.002'),
     // A sweep through Relay leaves a wallet alone when it has less than this to send.
     relaySweepMinWei: hypeAmount(env, 'RELAY_SWEEP_MIN_HYPE', '0.002'),
+    // Season tab: how long after its funding a seed wallet may be claimed by another tab.
+    seasonedMinHours: positiveInt(env, 'SEASONED_MIN_HOURS', 24),
     relayStatusPollMs: positiveInt(env, 'RELAY_STATUS_POLL_MS', 3000),
     relayStatusTimeoutMs: positiveInt(env, 'RELAY_STATUS_TIMEOUT_MS', 120000),
   });

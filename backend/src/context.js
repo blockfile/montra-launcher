@@ -42,7 +42,10 @@ function createContext({ config, fetchImpl = globalThis.fetch, now = Date.now, s
     }
   }
 
-  return { config, read, sendRpc, scheduler, receipts, nonces, sender, jobs, runner, metadata, montra, rpcHealth, now, sleep, fetchImpl };
+  const ctx = { config, read, sendRpc, scheduler, receipts, nonces, sender, jobs, runner, metadata, montra, rpcHealth, now, sleep, fetchImpl };
+  // The Season tab: its per-user stores and the campaign runner (season/runner.js).
+  require('./season').attach(ctx);
+  return ctx;
 }
 
 module.exports = { createContext };
