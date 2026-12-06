@@ -29,7 +29,9 @@ function targetsOf(ks, store, { kind, funderId, walletIds }) {
   const claimed = store.claimedSeedIds();
   let ids;
   if (walletIds === undefined || walletIds === null) {
-    ids = [...pool.keys()].filter((id) => (kind === 'split' ? id !== funderId : !claimed.has(id)));
+    // A withdrawn seed is set aside: it is funded only when a request names it.
+    const withdrawn = store.withdrawnSeedIds();
+    ids = [...pool.keys()].filter((id) => (kind === 'split' ? id !== funderId : !claimed.has(id) && !withdrawn.has(id)));
   } else {
     if (!Array.isArray(walletIds)) throw badRequest('walletIds must be a list of wallet ids');
     ids = [...new Set(walletIds.map(String))];

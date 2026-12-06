@@ -312,7 +312,7 @@ test('a batch starts one campaign per funder, each with its own seeds and schedu
     const out = await json(await post(base, '/season/campaigns/batch', { params: PARAMS, seedsPerFunder: 2, name: 'Wave', funderIds: f.map((w) => w.id) }));
     assert.deepEqual(out.started.map((c) => c.name), ['Wave 1', 'Wave 2']);
     assert.equal(out.failed.length, 1);
-    assert.match(out.failed[0].error, /only 1 unclaimed seed wallet\(s\) are left/);
+    assert.match(out.failed[0].error, /only 1 unclaimed seed wallet\(s\) with a key backup are left/);
     assert.equal(out.unusedSeeds, 1);
     assert.notEqual(out.started[0].seed, out.started[1].seed);
     const all = (await json(await get(base, '/season/campaigns'))).campaigns;

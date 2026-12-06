@@ -34,7 +34,7 @@ function report(message) {
  * and the four transfer panels), and the active view only decides which are visible
  * (`hidden`, never unmounted), so a running job's poll survives a tab switch.
  */
-export default function ConsolePage({ view, onFacts, health, menu, quote: quoteAddress, setQuote, dryRun, live }) {
+export default function ConsolePage({ view, hidden = false, onFacts, health, menu, quote: quoteAddress, setQuote, dryRun, live }) {
   const [data, setData] = useState({ dev: null, wallets: [] });
   const [loaded, setLoaded] = useState(false);
   // The Transfer tab's own wallets: dev = the source wallet, wallets = the destinations.
@@ -177,7 +177,7 @@ export default function ConsolePage({ view, onFacts, health, menu, quote: quoteA
   // direct children, and the panel wrappers below are this root's. A hidden
   // wrapper is `display: none` and takes no gap.
   return (
-    <div className="sequence">
+    <div className="sequence" hidden={hidden}>
       <div className="row">
         <span className="ctl-label">Quote</span>
         {/* One quote for both tabs; only its wording follows the view, since

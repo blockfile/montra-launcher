@@ -7,6 +7,7 @@ import Modal, { Fact } from './Modal.jsx';
 import BackupControls from './BackupControls.jsx';
 import { showUnits, isPositive } from '../lib/amounts.js';
 import { scopeOf } from '../lib/scopes.js';
+import ClaimSeasoned from '../season/ClaimSeasoned.jsx';
 
 /**
  * Step 2: the bundle wallets.
@@ -219,6 +220,9 @@ export default function WalletsPanel({
           />
         )}
       </div>
+
+      {/* Aged seed wallets from the Season tab, taken into this panel's wallets. */}
+      <ClaimSeasoned to={transfer ? 'transfer' : 'launch'} room={bundleRoom} refresh={wallets} reload={reload} report={report} />
 
       {showImport && (
         <div className="row">

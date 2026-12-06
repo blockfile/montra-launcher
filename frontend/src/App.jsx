@@ -1,16 +1,23 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { LazyMotion, MotionConfig, domAnimation } from 'framer-motion';
-import { LuRocket, LuArrowRightLeft } from 'react-icons/lu';
+import { LuRocket, LuArrowRightLeft, LuSprout } from 'react-icons/lu';
 import ThemeToggle from './ThemeToggle.jsx';
 import * as api from './api.js';
 import { getApiKey, setApiKey } from './api.js';
 import { shortAddress } from './format.js';
 import Toaster from './components/Toaster.jsx';
 import ConsolePage from './pages/ConsolePage.jsx';
+import SeasonPage from './season/SeasonPage.jsx';
 import StepNav from './components/StepNav.jsx';
 import { currentStep, stepModel } from './lib/consoleSteps.js';
 
-const PAGE_TITLE = { transfer: 'Transfer', launch: 'Launch' };
+const PAGE_TITLE = { transfer: 'Transfer', launch: 'Launch', season: 'Season' };
+const PAGE_SUB = {
+  launch: 'the whole run: wallets, funding, launch, sell and sweep',
+  transfer: 'send from one source to many destinations, and sweep back',
+  season: 'fund fresh seed wallets slowly through Relay, let them age, hand them to the other tabs',
+};
+const PAGES = new Set(Object.keys(PAGE_TITLE));
 const PAGE_KEY = 'montra-launcher.page';
 const HEALTH_MS = 15000;
 
@@ -18,10 +25,11 @@ const HEALTH_MS = 15000;
 export const HYPE = '0x0000000000000000000000000000000000000000';
 
 // Launch is the whole procedure and first in the sidebar, so it is where a
-// first visit opens; a saved Transfer is still honoured.
+// first visit opens; a saved Transfer or Season is still honoured.
 function savedPage() {
   try {
-    return localStorage.getItem(PAGE_KEY) === 'transfer' ? 'transfer' : 'launch';
+    const saved = localStorage.getItem(PAGE_KEY);
+    return PAGES.has(saved) ? saved : 'launch';
   } catch {
     return 'launch';
   }
@@ -42,6 +50,12 @@ const animation = domAnimation;
 
 export default function App() {
   const [page, setPageState] = useState(savedPage);
+  // Launch and Transfer are two views of one page. While Season is open that page is
+  // hidden, and keeps showing whichever of the two was open last.
+  const [consoleView, setConsoleView] = useState(() => (page === 'season' ? 'launch' : page));
+  // The Season tab's own five steps, reported up by its page for the sidebar.
+  const [seasonSteps, setSeasonSteps] = useState([]);
+  const seasonCurrent = (seasonSteps.find((s) => s.state === 'now') || {}).key;
   const [health, setHealth] = useState(null);
   const [healthError, setHealthError] = useState('');
   const [menu, setMenu] = useState(null);
@@ -66,6 +80,7 @@ export default function App() {
   const setPage = (p) => {
     if (contentRef.current) scrolls.current[page] = contentRef.current.scrollTop;
     setPageState(p);
+    if (p !== 'season') setConsoleView(p);
     try {
       localStorage.setItem(PAGE_KEY, p);
     } catch {
@@ -151,6 +166,15 @@ export default function App() {
                 <LuArrowRightLeft size={16} aria-hidden="true" />
                 Transfer
               </button>
+              <button
+                type="button"
+                className={page === 'season' ? 'side-item is-on' : 'side-item'}
+                onClick={() => setPage('season')}
+              >
+                <LuSprout size={16} aria-hidden="true" />
+                Season
+              </button>
+              {page === 'season' && <StepNav steps={seasonSteps} current={seasonCurrent} label="The order of work on the Season tab" />}
             </nav>
             <div className="side-foot">
               <ThemeToggle />
@@ -161,11 +185,7 @@ export default function App() {
           <header className="topbar">
             <div className="topbar-title">
               {PAGE_TITLE[page]}
-              <span className="sub">
-                {page === 'transfer'
-                  ? 'send from one source to many destinations, and sweep back'
-                  : 'the whole run: wallets, funding, launch, sell and sweep'}
-              </span>
+              <span className="sub">{PAGE_SUB[page]}</span>
             </div>
 
             <span className="spacer" />
@@ -271,7 +291,14 @@ export default function App() {
               )}
               {/* One page, mounted once: the tab only toggles `hidden`, so form
                   state and a running job's poll survive a switch. */}
-              <ConsolePage view={page} onFacts={setFacts} {...common} />
+              <ConsolePage view={consoleView} hidden={page === 'season'} onFacts={setFacts} {...common} />
+              {/* The Season tab: its own page and its own state, mounted once and hidden like the other. */}
+              <SeasonPage
+                hidden={page !== 'season'}
+                health={health}
+                credential={`${key}|${(health && health.user) || ''}`}
+                onSteps={setSeasonSteps}
+              />
             </main>
           </div>
 

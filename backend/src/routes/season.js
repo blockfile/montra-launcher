@@ -399,10 +399,15 @@ module.exports = function seasonRoutes(ctx) {
       const started = [];
       const failed = [];
       for (const [i, funder] of chosen.entries()) {
+        // Free: unclaimed, not withdrawn, and with a key backup on record (a seed without one
+        // would fail the whole campaign).
         const claimed = store.claimedSeedIds();
-        const free = seeds(ks).filter((w) => !claimed.has(w.id)).slice(0, per).map((w) => w.id);
+        const withdrawn = store.withdrawnSeedIds();
+        const candidates = seeds(ks).filter((w) => !claimed.has(w.id) && !withdrawn.has(w.id)).map((w) => w.id);
+        const unprotected = new Set(store.notBackedUp(candidates));
+        const free = candidates.filter((id) => !unprotected.has(id)).slice(0, per);
         if (free.length < per) {
-          failed.push({ funderId: funder.id, address: funder.address, error: `only ${free.length} unclaimed seed wallet(s) are left; ${per} are needed` });
+          failed.push({ funderId: funder.id, address: funder.address, error: `only ${free.length} unclaimed seed wallet(s) with a key backup are left; ${per} are needed` });
           continue;
         }
         try {
