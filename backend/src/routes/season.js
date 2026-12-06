@@ -165,8 +165,10 @@ module.exports = function seasonRoutes(ctx) {
       if (paying) throw conflict(`this wallet pays for campaign "${paying.name}" (${paying.status}); cancel the campaign first`);
       const owing = live.find((c) => c.transfers.some((t) => t.walletId === w.id && (t.status === 'pending' || t.status === 'deposited')));
       if (owing) throw conflict(`campaign "${owing.name}" (${owing.status}) still owes this wallet a transfer; cancel the campaign first`);
-      const watching = all.find((c) => (c.funderId === w.id && c.transfers.some((t) => t.status === 'deposited')) || c.transfers.some((t) => t.walletId === w.id && t.status === 'deposited'));
-      if (watching) throw conflict(`a deposit of campaign "${watching.name}" is still with Relay; wait until it is funded or refunded`);
+      // A deposit with Relay, or signed bytes that may still land: the wallet's story is not over.
+      const open$ = (t) => t.status === 'deposited' || (t.status === 'pending' && Boolean(t.step && t.step.raw));
+      const watching = all.find((c) => c.transfers.some((t) => open$(t) && (c.funderId === w.id || t.walletId === w.id)));
+      if (watching) throw conflict(`a deposit of campaign "${watching.name}" is still with Relay or may still land; wait until it is funded or refunded`);
       const out = ks.remove(w.id);
       record(user, 'wallets', `archived ${w.role} wallet ${out.address}; recoverable from the server until purged`, { address: out.address });
       for (const gone of out.evicted || []) {

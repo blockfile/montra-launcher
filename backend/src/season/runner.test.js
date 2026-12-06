@@ -27,14 +27,14 @@ class SendError extends Error {
 
 // opts: n seeds, params, dryRun, quote(body, i) -> {http} | overrides, status(requestId, i) -> answer,
 // send(i, call) -> 'ok' | Error to throw (after persisting 'signed' unless error.beforeSign)
-function setup({ n = 3, params = { days: 1, perDayMin: 1, perDayMax: 10, gapMinMs: 60_000, gapMaxMs: 120_000, promptStart: true }, dryRun = false, quote = () => ({}), status = () => 'success', send = () => 'ok', dataDir } = {}) {
+function setup({ n = 3, params = { days: 1, perDayMin: 1, perDayMax: 10, gapMinMs: 60_000, gapMaxMs: 120_000, promptStart: true }, dryRun = false, quote = () => ({}), status = () => 'success', send = () => 'ok', receipt = () => null, dataDir } = {}) {
   let t = START;
   let seq = 0;
   const timers = [];
   const setTimeoutFn = (fn, ms) => { const h = { fn, at: t + ms, seq: seq++, live: true }; timers.push(h); return h; };
   const clearTimeoutFn = (h) => { if (h) h.live = false; };
   const sleeps = [];
-  const calls = { quotes: [], statuses: [], sends: [], resends: [] };
+  const calls = { quotes: [], statuses: [], sends: [], resends: [], receipts: [] };
   const activity = [];
   const dir = dataDir || fs.mkdtempSync(path.join(os.tmpdir(), 'season-run-'));
   const stores = createStores({ dataDir: dir, now: () => t });
@@ -93,7 +93,8 @@ function setup({ n = 3, params = { days: 1, perDayMin: 1, perDayMax: 10, gapMinM
     signer: (id) => (id === 'f1' ? FUNDER : FUNDER2),
   };
   const config = { dryRun, chainId: 99901, relayApiUrl: BASE, relayWalletsPerMin: 4, relayQuoteGapMs: 4000, relayMaxFeeBps: 100, relayMaxFeeWei: 2_000_000_000_000_000n };
-  const ctx = { config, sender, fetchImpl, now: () => t, sleep: async (ms) => { sleeps.push(ms); t += ms; } };
+  const read = { call: async (method, [hash]) => { calls.receipts.push({ at: t, method, hash }); return receipt(hash); } };
+  const ctx = { config, sender, read, fetchImpl, now: () => t, sleep: async (ms) => { sleeps.push(ms); t += ms; } };
   const make = () => createSeasonRunner({
     ctx, stores, keystoreFor: () => keystore, setTimeoutFn, clearTimeoutFn,
     activityFor: () => ({ record: (kind, summary) => activity.push({ kind, summary }) }),
@@ -467,4 +468,62 @@ test('the status view counts every state', async () => {
   assert.equal(v.inFlight, false);
   assert.equal(v.nextDueAt, h.store.get('c1').transfers[1].dueAt);
   assert.equal(h.runner.status('u', 'nope'), null);
+});
+
+test('a halted campaign still follows a deposit already made to its fill', async () => {
+  let ready = false;
+  const h = setup({ n: 4, status: () => (ready ? 'success' : 'pending'), quote: (body, i) => (i === 0 ? {} : { http: 400, message: 'no' }) });
+  h.runner.start('u', h.campaign());
+  for (let i = 0; i < 40 && h.store.get('c1').status === 'running'; i += 1) await h.tick();
+  assert.equal(h.store.get('c1').status, 'halted');
+  assert.equal(statuses(h)[0], 'deposited');
+  ready = true;
+  await h.drain();
+  assert.equal(statuses(h)[0], 'funded');
+  assert.equal(h.store.get('c1').status, 'halted');
+  assert.equal(h.calls.sends.length, 1);
+});
+
+test('cancelled with a send of unknown outcome: nothing is resent, and a deposit that did land is followed to its fill', async () => {
+  let landed = false;
+  const h = setup({ n: 2, send: () => new SendError('no receipt yet', { action: 'unconfirmed', maybeSent: true }), receipt: () => (landed ? { status: '0x1' } : null) });
+  h.runner.start('u', h.campaign());
+  await h.tick();
+  h.runner.cancel('u', 'c1');
+  await h.tick();
+  await h.tick();
+  assert.deepEqual(statuses(h), ['pending', 'pending']);
+  assert.equal(h.calls.receipts.length, 2);
+  assert.equal(h.calls.receipts[1].at - h.calls.receipts[0].at, 60_000);
+  landed = true;
+  await h.drain();
+  assert.deepEqual(statuses(h), ['funded', 'pending']);
+  assert.equal(h.store.get('c1').status, 'cancelled');
+  assert.equal(h.calls.resends.length, 0);
+  assert.equal(h.calls.sends.length, 1);
+});
+
+test('the receipt watch of a stopped campaign gives up after half an hour, and a reverted deposit is cleared', async () => {
+  const h = setup({ n: 1, send: () => new SendError('no receipt yet', { action: 'unconfirmed', maybeSent: true }) });
+  h.runner.start('u', h.campaign());
+  await h.tick();
+  h.runner.pause('u', 'c1');
+  const from = h.now();
+  await h.drain();
+  assert.ok(h.now() - from <= 31 * 60_000);
+  assert.equal(h.store.get('c1').transfers[0].step.gaveUp, true);
+  assert.equal(h.liveTimers(), 0);
+  // a resume resends the same bytes
+  h.runner.resume('u', 'c1');
+  await h.drain();
+  assert.deepEqual(h.calls.resends.map((r) => r.raw), ['0xraw0']);
+  assert.deepEqual(statuses(h), ['funded']);
+
+  const g = setup({ n: 1, send: () => new SendError('no receipt yet', { action: 'unconfirmed', maybeSent: true }), receipt: () => ({ status: '0x0' }) });
+  g.runner.start('u', g.campaign());
+  await g.tick();
+  g.runner.cancel('u', 'c1');
+  await g.drain();
+  const t = g.store.get('c1').transfers[0];
+  assert.deepEqual([t.status, t.step, t.requestId], ['pending', null, null]);
 });

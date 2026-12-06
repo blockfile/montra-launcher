@@ -33,6 +33,8 @@ const HALT_AFTER_CONSECUTIVE_FAILURES = 3;
 const FILL_CHECK_MS = 60_000;
 const BACKOFF_START_MS = 60_000;
 const BACKOFF_MAX_MS = 10 * 60_000;
+const RECEIPT_WATCH_MS = 30 * 60_000;
+const STOPPED = new Set(['paused', 'halted', 'cancelled']);
 const MAX_TIMER_MS = 2 ** 31 - 1;
 const HOUR_MS = 3_600_000;
 
@@ -49,7 +51,11 @@ const label = (campaign, id) => (campaign && (campaign.name || campaign.id)) || 
 const kindOf = (campaign) => campaign.kind || 'season';
 const resendable = (step) => Boolean(step && (step.status === 'signed' || step.status === 'sent') && step.raw);
 const live = (t) => t.status === 'pending' || t.status === 'deposited';
-const workAt = (t) => (t.status === 'pending' ? t.dueAt : t.checkAt || 0);
+// A pending transfer whose signed bytes may still land. While its campaign is stopped nothing is
+// resent, but the chain is asked about them for a while (RECEIPT_WATCH_MS), so a deposit that did
+// land is followed to its fill instead of being forgotten.
+const watched = (t) => t.status === 'pending' && resendable(t.step) && !t.step.gaveUp;
+const workAt = (t, checksOnly = false) => (t.status === 'deposited' ? t.checkAt || 0 : checksOnly ? t.step.checkAt || 0 : t.dueAt);
 
 function humanGap(ms) {
   if (ms >= plan.DAY_MS) return `${(ms / plan.DAY_MS).toFixed(1)} days`;
@@ -72,13 +78,14 @@ function gapFor(campaign, tag) {
   return Math.max(1, Math.round(gapMinMs + r.next() * (gapMaxMs - gapMinMs)));
 }
 
-// The earliest transfer that needs work. While a campaign is paused or cancelled only fill checks
-// count: they send nothing, and a deposit already made must still be accounted for.
+// The earliest transfer that needs work. While a campaign is paused, halted or cancelled only
+// checks count (a fill, or the receipt of bytes that may have left): they send nothing, and a
+// deposit already made must still be accounted for.
 function nextWork(campaign, { checksOnly = false } = {}) {
   let next = null;
   for (const t of campaign.transfers || []) {
-    if (!live(t) || (checksOnly && t.status !== 'deposited')) continue;
-    if (!next || workAt(t) < workAt(next)) next = t;
+    if (!live(t) || (checksOnly && t.status !== 'deposited' && !watched(t))) continue;
+    if (!next || workAt(t, checksOnly) < workAt(next, checksOnly)) next = t;
   }
   return next;
 }
@@ -160,7 +167,7 @@ function createSeasonRunner({ ctx, stores, keystoreFor = defaultKeystoreFor, act
       funderAddress: c.funderAddress || null,
       ...tally(c),
       consecutiveFailures: c.consecutiveFailures || 0,
-      nextDueAt: next ? workAt(next) : null,
+      nextDueAt: next ? workAt(next, c.status !== 'running') : null,
       startedAt: c.startedAt || null,
       completedAt: c.completedAt || null,
       haltedAt: c.haltedAt || null,
@@ -213,7 +220,7 @@ function createSeasonRunner({ ctx, stores, keystoreFor = defaultKeystoreFor, act
     let c = store.get(campaignId);
     if (!c) { forget(userId, campaignId); return null; }
     const running = c.status === 'running';
-    const watching = c.status === 'paused' || c.status === 'cancelled';
+    const watching = STOPPED.has(c.status);
     if (!running && !watching) { forget(userId, campaignId); return null; }
 
     if (running) {
@@ -230,7 +237,7 @@ function createSeasonRunner({ ctx, stores, keystoreFor = defaultKeystoreFor, act
       return null;
     }
     const job = jobFor(userId, campaignId);
-    job.nextDueAt = workAt(next);
+    job.nextDueAt = workAt(next, !running);
     job.timer = setTimeoutFn(async () => {
       job.timer = null;
       try {
@@ -238,7 +245,7 @@ function createSeasonRunner({ ctx, stores, keystoreFor = defaultKeystoreFor, act
       } catch (err) {
         safeHalt(userId, campaignId, errorMessage(err));
       }
-    }, Math.min(MAX_TIMER_MS, Math.max(0, workAt(next) - now())));
+    }, Math.min(MAX_TIMER_MS, Math.max(0, workAt(next, !running) - now())));
     if (job.timer && typeof job.timer.unref === 'function') job.timer.unref();
     return job;
   }
@@ -359,6 +366,27 @@ function createSeasonRunner({ ctx, stores, keystoreFor = defaultKeystoreFor, act
     return undefined;
   }
 
+  // The campaign is stopped and this transfer's bytes may have left. Nothing is sent: the chain is
+  // asked whether they landed. Landed: the deposit is followed to its fill. Reverted: the bytes are
+  // dead. Neither, for RECEIPT_WATCH_MS: stop asking; a resume resends them.
+  async function watchReceipt(userId, campaignId, transferId) {
+    const store = storeOf(userId);
+    const t = store.get(campaignId).transfers.find((x) => x.id === transferId);
+    const receipt = await ctx.read.call('eth_getTransactionReceipt', [t.step.hash]);
+    if (receipt) {
+      const ok = receipt.status === '0x1' || receipt.status === 1 || receipt.status === 1n;
+      if (!ok) {
+        store.updateTransfer(campaignId, transferId, { step: null, requestId: null, depositAddress: null, depositWei: null, quotedAt: null });
+        return;
+      }
+      store.updateTransfer(campaignId, transferId, { step: { ...t.step, status: 'mined' }, status: 'deposited', sentAt: iso(now()), checkAt: now() });
+      await checkFill(userId, campaignId, transferId);
+      return;
+    }
+    const since = t.step.watchedSince || now();
+    store.updateTransfer(campaignId, transferId, { step: { ...t.step, watchedSince: since, ...(now() - since >= RECEIPT_WATCH_MS ? { gaveUp: true } : { checkAt: now() + FILL_CHECK_MS }) } });
+  }
+
   async function sendDeposit(userId, campaignId, transferId) {
     const store = storeOf(userId);
     const c = store.get(campaignId);
@@ -419,7 +447,7 @@ function createSeasonRunner({ ctx, stores, keystoreFor = defaultKeystoreFor, act
     const c = store.get(campaignId);
     if (!c) return;
     const running = c.status === 'running';
-    if (!running && c.status !== 'paused' && c.status !== 'cancelled') return;
+    if (!running && !STOPPED.has(c.status)) return;
     const t = nextWork(c, { checksOnly: !running });
     if (!t) {
       if (running) complete(userId, campaignId);
@@ -432,11 +460,13 @@ function createSeasonRunner({ ctx, stores, keystoreFor = defaultKeystoreFor, act
     job.inFlight = true;
     try {
       try {
-        if (wasPending) await sendDeposit(userId, campaignId, transferId);
+        if (wasPending && !running) await watchReceipt(userId, campaignId, transferId);
+        else if (wasPending) await sendDeposit(userId, campaignId, transferId);
         else await checkFill(userId, campaignId, transferId);
       } catch (err) {
         try {
-          if (wasPending && err && err.retryable) onRelayLater(userId, campaignId, transferId, err);
+          if (wasPending && !running) store.updateTransfer(campaignId, transferId, { step: { ...store.get(campaignId).transfers.find((x) => x.id === transferId).step, checkAt: now() + FILL_CHECK_MS } });
+          else if (wasPending && err && err.retryable) onRelayLater(userId, campaignId, transferId, err);
           else {
             const cur = store.get(campaignId).transfers.find((x) => x.id === transferId);
             // Bytes that may still land keep their step. Everything else starts over with a new quote.
@@ -519,7 +549,7 @@ function createSeasonRunner({ ctx, stores, keystoreFor = defaultKeystoreFor, act
     if (c.status !== 'running') return statusOf(userId, campaignId);
     storeOf(userId).update(campaignId, { status: 'paused', pausedAt: iso(now()), pauseReason: null });
     log(userId, `"${label(c, campaignId)}" paused with ${tally(c).pending} transfer(s) left`, { campaignId });
-    arm(userId, campaignId); // only fill checks from here
+    arm(userId, campaignId); // only checks from here
     return statusOf(userId, campaignId);
   }
 
@@ -568,8 +598,8 @@ function createSeasonRunner({ ctx, stores, keystoreFor = defaultKeystoreFor, act
         arm(userId, c.id);
         resumed.push(statusOf(userId, c.id));
       }
-      // Deposits made by a campaign since paused or cancelled are still watched to their fill.
-      for (const c of all.filter((x) => x.status === 'paused' || x.status === 'cancelled')) {
+      // Deposits made by a campaign since paused, halted or cancelled are still watched to their fill.
+      for (const c of all.filter((x) => STOPPED.has(x.status))) {
         if (!jobs.has(key(userId, c.id))) arm(userId, c.id);
       }
     }
