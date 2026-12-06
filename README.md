@@ -10,7 +10,7 @@ Design: `docs/superpowers/specs/2026-11-27-montra-launcher-console-design.md`.
 
 A Node backend and a React console, with two tabs:
 
-- **Launch** holds the launch and the wallets it uses, in seven steps: the dev wallet (1), the bundle wallets, which you generate, import, export or delete (2), funding them from the dev wallet (3), the launch (4), its result (5), selling (6) and sweeping back into the dev wallet (7). For the launch you pick the token details, the quote asset, the fee tier and the anti-snipe window. Preflight simulates everything and shows the plan. You then arm it and press LAUNCH + BUY. The result panel follows the launch, the buys that come after it and the sells. History sits below it.
+- **Launch** holds the launch and the wallets it uses, in seven steps: the dev wallet (1), the bundle wallets, which you generate, import, export or delete (2), funding them from the dev wallet (3), the launch (4), its result (5), selling (6) and sweeping back into the dev wallet (7). Funding and sweeping go directly or through Relay (see [Relay route on the Launch tab](#relay-route-on-the-launch-tab)). For the launch you pick the token details, the quote asset, the fee tier and the anti-snipe window. Preflight simulates everything and shows the plan. You then arm it and press LAUNCH + BUY. The result panel follows the launch, the buys that come after it and the sells. History sits below it.
 - **Transfer** is a separate tool with wallets of its own: one source wallet and destination wallets, apart from the Launch tab's dev and bundle wallets. It sends from the source to the destinations through Relay, one to many, and sweeps them back directly (see [Transfer tab](#transfer-tab)).
 
 The server runs every launch, fund, sweep and sell as a job, and the console polls it. If the page is closed, the job carries on.
@@ -110,6 +110,21 @@ If that job still has a send that may land, every new fund and sweep from the sa
 - On a row with an anti-snipe window, the buys wait until the window ends. There is no option to buy inside it, where a buy keeps about 1% of its tokens.
 - `MAX_WALLETS` caps the wallets per role per user (default 25): bundle wallets and destination wallets are counted separately.
 - A logo is at most 2 MB (PNG, JPEG, WebP or GIF, at least 64x64). Montra clears an upload that no launch names after about an hour, so the logo is uploaded at preflight.
+
+## Relay route on the Launch tab
+
+Step 3 (Fund) and step 7 (Sweep) each have a **Route**: **Direct**, the default, or **Through Relay**.
+
+- **Direct** is a plain transfer: the dev wallet pays each bundle wallet, and each bundle wallet pays the dev wallet back. The chain shows both.
+- **Fund through Relay** works as the Transfer tab's send does (below), with the dev wallet as the source: one Relay deposit per bundle wallet, Exact or Top up, the same checks, pacing and double-pay guard. It needs the **HYPE** quote. With an ERC-20 quote the option is off, because the quote token would have to follow directly and show the link anyway.
+- **Sweep through Relay** has each bundle wallet pay its HYPE to a Relay deposit address; a Relay solver pays the dev wallet.
+  - The wallet sends its balance less a small gas reserve, and Relay keeps its fee out of what arrives (about 0.000465 HYPE a wallet on 2026-11-29).
+  - **Dust is left.** A wallet with less than `RELAY_SWEEP_MIN_HYPE` (default 0.002) to send, or whose Relay fee would be above the fee limit, is skipped and named in the job. The job does not fail for it.
+  - **Tokens still go directly.** Relay carries HYPE only, so a token or quote ticked for the sweep is a direct transfer to the dev wallet, visible on chain. Choosing Relay unticks them; sell before sweeping.
+  - If Relay refunds a deposit, the refund goes back to the wallet that paid. The job carries on with the other wallets and ends failed, naming the refunded ones; start a new sweep for them.
+  - Each deposit is checked before it is signed: a plain transfer of exactly the wallet's amount to Relay's deposit address, with the dev wallet as the recipient.
+- **What it keeps off the chain, and what it does not.** On chain, the bundle wallets are paid by a Relay solver and the dev wallet is paid by one. Relay's public API and explorer list the sender and the recipient of every request, so anyone who looks there sees the link.
+- A resumed job keeps the route it was started with.
 
 ## Transfer tab
 

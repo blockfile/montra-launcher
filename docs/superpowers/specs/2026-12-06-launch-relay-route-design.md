@@ -51,7 +51,8 @@ wallet, in order:
 1. **Tokens, if any were asked for**, exactly as `jobs/sweep.js` does: a direct transfer to the
    source, keys `token:<token>:<id>`.
 2. **Amount.** Read the wallet's HYPE balance and the fee fields. `amount = balance -
-   gasLimit * maxFeePerGas` with `gasLimit = GAS.hypeTransfer`. If `amount <=
+   2 * gasLimit * maxFeePerGas` with `gasLimit = GAS.hypeTransfer`: twice the gas is kept back, so the fixed
+   amount still fits if the fee has risen by the time it is signed. If `amount <=
    RELAY_SWEEP_MIN_HYPE` (default 0.002) the wallet is **dust**: recorded `status: 'dust'`,
    logged with its balance, and skipped. Dust never fails the job.
 3. **Quote** Relay: Elysium to Elysium, HYPE to HYPE, `EXACT_INPUT`, `amount`, `user` = the
