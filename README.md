@@ -153,6 +153,29 @@ The Transfer tab moves HYPE between wallets of its own: a source wallet and dest
 
 Recent jobs marks each fund and sweep job as Launch or Transfer.
 
+## Season tab
+
+The Season tab ages wallets before they are used. **Funding wallets** pay HYPE through Relay into fresh **seed wallets**, one transfer each, spread over days with random amounts, gaps and daily counts. The seeds then sit. Once a seed has been funded for `SEASONED_MIN_HOURS` (default 24), the Launch tab can claim it as a bundle wallet and the Transfer tab as a destination wallet. The tab never buys, sells or holds a token.
+
+- **Its wallets are its own.** Funding and seed wallets appear on no other tab, and no Launch or Transfer route can name one. They are not counted against `MAX_WALLETS`. Seed wallets are generated, never imported.
+- **A campaign** is one funding wallet paying a list of seed wallets on a schedule fixed when it starts. The plan is previewed first, and the plan that starts is the one previewed.
+  - Defaults: 3 days, 10 to 30 wallets a day, 0.05 to 0.15 HYPE each, 20 minutes to 4 hours apart.
+  - Several campaigns run side by side, one per funding wallet. **Start on N funders** starts one per wallet, each with its own schedule.
+  - **Keys first.** A campaign funds no wallet whose key has not been exported from this tab. A seed nobody can sign for is money gone.
+  - The funding wallet must hold the deposits, Relay's fee per wallet and the gas. The preview shows the sum.
+- **A seed counts as funded only when Relay reports the fill.** Until then it is *deposited*. If Relay refunds, the money is back in the funding wallet and the seed is planned again.
+- **Failures.** A transfer that fails three times is abandoned and the campaign carries on. Three failures in a row halt the campaign; Resume carries on from the record. A Relay rate limit is not a failure: the transfer waits and is tried again.
+- **Restarts.** Campaigns resume on their own when the server starts. Transfers that came due while it was down get new times; they are never sent in a burst.
+- **Pause, resume, cancel.** Cancel is final. A paused, halted or cancelled campaign still follows a deposit already made until Relay fills or refunds it.
+- **Every Relay quote of the tab is spaced** as on the other tabs: `RELAY_WALLETS_PER_MIN` (default 4) a minute, across all campaigns together.
+- **A dry run funds nothing.** With `DRY_RUN=true` a campaign's transfers end *simulated*: no seed becomes claimable, and the campaign is never continued live. It still asks Relay for real quotes, which sends the wallet addresses to Relay.
+- **Claiming.** *Claim seasoned* on the Launch and Transfer tabs takes the longest-funded seeds first, up to that tab's `MAX_WALLETS`. A claimed wallet keeps its HYPE and does not come back. *Withdraw* sets a seed aside so no claim takes it; *Restore* undoes that.
+- **Super-mains and splits.** A funding wallet marked super-main pays the other funding wallets (a *split*, through Relay, minutes apart) and receives the funder sweep.
+- **Sweep funders** sends what is left in the funding wallets to one super-main, through Relay or directly. A funding wallet with a campaign that is running, paused or halted is left alone.
+  - **Seed wallets are never swept.** The sweep signs for funding wallets only; a request or a saved job that names anything else is refused whole.
+- **What Relay keeps off the chain, and what it does not.** On chain a seed is paid by a Relay solver, not by its funding wallet. Relay's public API lists the sender and recipient of every request.
+- A halted campaign is shown on the tab and in the activity log. Nothing alerts you.
+
 ## Security
 
 - **Keystore:** AES-256-GCM under a key derived from `KEYSTORE_PASSPHRASE` with scrypt, one file per user, mode `0600`. It fails closed on a wrong passphrase.
