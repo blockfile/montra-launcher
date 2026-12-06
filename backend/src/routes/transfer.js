@@ -9,9 +9,10 @@ const { callView } = require('../montra/call');
 const { runFund } = require('../jobs/fund');
 const { runSweep } = require('../jobs/sweep');
 const { runRelayFund, assertNoUnfinishedRelay } = require('../jobs/relayFund');
+const { runRelaySweep } = require('../jobs/relaySweep');
 const { assertNoPendingSends, assertSendsOpen } = require('../jobs/pending');
 const { publicJob, assertSameMode } = require('./jobView');
-const { scopeOf, sourceWallet, targetWallets } = require('../wallets/scopes');
+const { scopeOf, routeOf, sourceWallet, targetWallets } = require('../wallets/scopes');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const badRequest = (message) => Object.assign(new Error(message), { status: 400 });
@@ -80,6 +81,8 @@ module.exports = function transferRoutes(ctx) {
       const ks = keystoreFor(req.user.id);
       const scope = scopeOf(req.body && req.body.scope);
       const { quote = HYPE, mode = 'exact', approveQuote = true, targets = [] } = req.body || {};
+      // Direct or through Relay. The launch scope chooses; the transfer scope's send is Relay only.
+      const relay = routeOf(scope, 'fund', req.body && req.body.route) === 'relay';
       if (!['exact', 'topup'].includes(mode)) throw badRequest('mode must be "exact" or "topup"');
       if (!Array.isArray(targets) || !targets.length) throw badRequest('no targets');
       let quoteAddr;
@@ -97,17 +100,20 @@ module.exports = function transferRoutes(ctx) {
         } catch (e) { throw badRequest(`${w.label || w.address}: ${e.message}`); }
       });
       const src = sourceWallet(ks, scope);
-      if (scope.name === 'transfer' && getAddress(quoteAddr) !== getAddress(HYPE)) {
-        throw badRequest('Relay transfer currently supports HYPE only; choose HYPE in the Transfer tab');
+      if (relay && getAddress(quoteAddr) !== getAddress(HYPE)) {
+        // Relay moves HYPE only. On the Launch tab an ERC-20 quote would have to follow directly,
+        // which shows on chain the link the Relay route is there to keep off it.
+        throw badRequest(scope.name === 'transfer'
+          ? 'Relay transfer currently supports HYPE only; choose HYPE in the Transfer tab'
+          : 'Relay moves HYPE only; with an ERC-20 quote, fund the wallets directly');
       }
       await assertSendsOpen(ctx);
       // An earlier job that failed unconfirmed is not running, so the runner lock
       // does not see it, and balances cannot see a transfer still in the inbox.
       await assertNoPendingSends(ctx, req.user.id, [src.address, ...parsed.map((p) => p.address)]);
-      const relay = scope.name === 'transfer';
       // Nor can either see a Relay deposit that landed but that Relay has not paid out yet.
       if (relay) await assertNoUnfinishedRelay(ctx, req.user.id, parsed.filter((p) => BigInt(p.hypeWei) > 0n).map((p) => p.address));
-      const job = ctx.jobs.create(req.user.id, 'fund', { quote: quoteAddr, mode, scope: scope.name, sourceAddress: src.address, relay, approveQuote: scope.approvesRouter && Boolean(approveQuote), targets: parsed, dryRun: Boolean(ctx.config.dryRun) });
+      const job = ctx.jobs.create(req.user.id, 'fund', { quote: quoteAddr, mode, scope: scope.name, sourceAddress: src.address, relay, approveQuote: scope.approvesRouter && !relay && Boolean(approveQuote), targets: parsed, dryRun: Boolean(ctx.config.dryRun) });
       assertSameMode(ctx, job);
       const started = start(req, job, [src.address, ...parsed.map((p) => p.address)], (h) => relay
         ? runRelayFund(ctx, h, { keystore: ks, scope: { source: src.id } })
@@ -146,6 +152,8 @@ module.exports = function transferRoutes(ctx) {
       const ks = keystoreFor(req.user.id);
       const scope = scopeOf(req.body && req.body.scope);
       const { walletIds, token, quote } = req.body || {};
+      // Direct, or each wallet's HYPE through Relay (tokens always go directly).
+      const relay = routeOf(scope, 'sweep', req.body && req.body.route) === 'relay';
       if (!Array.isArray(walletIds) || !walletIds.length) throw badRequest('no wallets');
       // The scope's target wallets only: its source is the destination and is never swept.
       const src = sourceWallet(ks, scope); // a missing source is a 404 before anything is planned
@@ -168,9 +176,9 @@ module.exports = function transferRoutes(ctx) {
       const accounts = wallets.map((w) => w.address);
       await assertSendsOpen(ctx);
       await assertNoPendingSends(ctx, req.user.id, accounts);
-      const job = ctx.jobs.create(req.user.id, 'sweep', { scope: scope.name, sourceAddress: src.address, walletIds: wallets.map((w) => w.id), tokens, dryRun: Boolean(ctx.config.dryRun) });
+      const job = ctx.jobs.create(req.user.id, 'sweep', { scope: scope.name, sourceAddress: src.address, walletIds: wallets.map((w) => w.id), tokens, ...(relay ? { relay: true } : {}), dryRun: Boolean(ctx.config.dryRun) });
       assertSameMode(ctx, job);
-      const started = start(req, job, accounts, (h) => runSweep(ctx, h, { keystore: ks, scope }));
+      const started = start(req, job, accounts, (h) => (relay ? runRelaySweep : runSweep)(ctx, h, { keystore: ks, scope }));
       res.json({ job: publicJob(started) });
     } catch (err) { next(err); }
   });
@@ -188,7 +196,8 @@ module.exports = function transferRoutes(ctx) {
       assertJobTargets(ks, scope, job.data.walletIds.map((walletId) => ({ walletId })), req.user.id);
       const byId = new Map(targetWallets(ks, scope).map((w) => [w.id, w.address]));
       const accounts = job.data.walletIds.map((id) => byId.get(id));
-      const started = start(req, job, accounts, (h) => runSweep(ctx, h, { keystore: ks, scope }));
+      // The route is the one the job was started with, never one a resume request names.
+      const started = start(req, job, accounts, (h) => (job.data.relay ? runRelaySweep : runSweep)(ctx, h, { keystore: ks, scope }));
       res.json({ job: publicJob(started) });
     } catch (e) { next(e); }
   });
