@@ -139,8 +139,10 @@ The Transfer tab moves HYPE between wallets of its own: a source wallet and dest
   - If Relay is still working when the wait ends, the job fails. Resume checks again. It never pays a wallet twice.
 - **The deposit is checked before it is signed.** It must be a plain transfer from the source to Relay's deposit address, quoted for the right recipient and amount. Its fee may be no more than the larger of `RELAY_MAX_FEE_BPS` (default 1%) of the amount and `RELAY_MAX_FEE_HYPE` (default 0.002 HYPE).
 - **Pacing for Relay's rate limit.** Each wallet costs one Relay quote.
-  - The job quotes at most `RELAY_WALLETS_PER_MIN` wallets (default 4) in any minute, `RELAY_QUOTE_GAP_MS` (default 4 s) apart. 5 wallets take a little over a minute.
-  - A resumed job counts the quotes it made before.
+  - Wallets are always spaced evenly: `RELAY_WALLETS_PER_MIN` (default 4) a minute, so one every 15 seconds, never several at once. 5 wallets take a minute; 20 take about 5.
+  - The wait counts from the previous wallet's quote, so the time Relay took to pay it is part of the 15 seconds. `RELAY_QUOTE_GAP_MS` (default 4 s) is a floor, if you set more wallets a minute.
+  - This applies to every Relay send: this tab's, and the Launch tab's Relay fund and sweep.
+  - A resumed job keeps the rhythm of the quotes it made before.
   - If Relay still answers 429, the job retries after 10, 20 and 30 s, then fails; Resume carries on.
   - Relay documents 50 quotes a minute with an API key. It publishes no limit for keyless use.
 - **What it keeps off the chain, and what it does not.** On chain, each destination is paid by a Relay solver, not by the source. Relay's public API and explorer list the source and the recipient of every request, so anyone who looks there sees the link.

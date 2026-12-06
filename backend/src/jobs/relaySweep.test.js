@@ -265,11 +265,11 @@ test('a dry run asks for the quote, signs, sends nothing and waits for no fill',
   assert.deepEqual([s.job.data.relayResults.w1.status, s.job.data.relayResults.w2.status], ['dry-run', 'dry-run']);
 });
 
-test('quotes are paced: a gap after the first, and none before it', async () => {
+test('quotes are paced evenly: none before the first, then one every 15 s (4 a minute)', async () => {
   const s = setup({ walletIds: ['w1', 'w2', 'w3'], hypeBal: { [W1]: E('1'), [W2]: E('1'), [W3]: E('1') } });
   await s.run();
-  assert.deepEqual(s.sleeps, [4000, 4000]);
-  assert.deepEqual(s.calls.quotes.map((q) => q.at), [0, 4000, 8000]);
+  assert.deepEqual(s.sleeps, [15000, 15000]);
+  assert.deepEqual(s.calls.quotes.map((q) => q.at), [0, 15000, 30000]);
 });
 
 test('a Relay quote refusal that can be retried is retried with a backoff; one that cannot fails the job', async () => {

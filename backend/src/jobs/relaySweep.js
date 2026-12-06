@@ -103,7 +103,6 @@ async function runRelaySweep(ctx, handle, { keystore, scope = SCOPES.launch }) {
 
   const refunded = []; // wallets whose deposit Relay sent back
   const note = (outcome, address) => { if (outcome === 'refunded') refunded.push(address); return outcome === 'stopped'; };
-  let quoted = false;
 
   for (const id of walletIds) {
     if (handle.shouldStop()) return;
@@ -166,11 +165,10 @@ async function runRelaySweep(ctx, handle, { keystore, scope = SCOPES.launch }) {
       continue;
     }
 
-    await paceQuotes(ctx, handle, { first: !quoted });
+    await paceQuotes(ctx, handle);
     if (handle.shouldStop()) return;
     const relayQuote = await quote(wallet, amountWei);
     if (!relayQuote) return; // stopped during a backoff
-    quoted = true;
     const quotedAt = clock();
     const deposit = sweepDepositOf(relayQuote, { wallet: wallet.address, recipient: src, amountWei, chainId: cfg.chainId, ...limits });
     if (deposit.dust) {

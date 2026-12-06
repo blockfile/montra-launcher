@@ -159,24 +159,28 @@ function verdictOf(s) {
   return 'pending'; // waiting, depositing, pending, submitted, and a failure Relay may still retry or refund
 }
 
-// Relay rate-limits its quote API, and each wallet costs one quote. Wallets are quoted
-// relayQuoteGapMs apart and at most relayWalletsPerMin in any minute. The quote times are on the
-// job's records, so a resumed job counts the quotes it made before. `first`: no quote was made yet
-// in this run, so there is no gap to keep.
-async function paceQuotes(ctx, handle, { first }) {
-  const cfg = ctx.config;
+// The time between one wallet's quote and the next: a minute shared evenly among
+// relayWalletsPerMin wallets (4 a minute is one every 15 s), and never less than relayQuoteGapMs.
+function quoteIntervalMs(config) {
+  const perMin = Math.max(1, Number(config.relayWalletsPerMin ?? 4));
+  return Math.max(Number(config.relayQuoteGapMs ?? 4000), Math.ceil(MINUTE / perMin));
+}
+
+// Relay rate-limits its quote API, and each wallet costs one quote. Every Relay send is paced the
+// same way: wallets are quoted evenly, one every quoteIntervalMs, never in a clump. The wait counts
+// from the last quote on the job's records, so the time a wallet took to be paid is part of it, and
+// a resumed job keeps the rhythm of the quotes it made before.
+async function paceQuotes(ctx, handle) {
   const wait = ctx.sleep || defaultSleep;
   const clock = ctx.now || Date.now;
-  const perMin = Number(cfg.relayWalletsPerMin ?? 4);
-  if (!first) await wait(Number(cfg.relayQuoteGapMs ?? 4000));
-  const now = clock();
-  const recent = Object.values(handle.get().data.relayResults || {})
+  const last = Object.values(handle.get().data.relayResults || {})
     .map((r) => r.quotedAt)
-    .filter((at) => typeof at === 'number' && at > now - MINUTE)
-    .sort((a, b) => a - b);
-  if (recent.length < perMin) return;
-  const until = recent[recent.length - perMin] + MINUTE;
+    .filter((at) => typeof at === 'number')
+    .reduce((a, b) => (b > a ? b : a), -Infinity);
+  if (last === -Infinity) return;
+  const until = last + quoteIntervalMs(ctx.config);
+  const now = clock();
   if (until > now) await wait(until - now);
 }
 
-module.exports = { NATIVE, requestQuote, depositOf, sweepDepositOf, readStatus, verdictOf, paceQuotes, _private: { depositParts, allowedFee, same, wei, defaultSleep } };
+module.exports = { NATIVE, requestQuote, depositOf, sweepDepositOf, readStatus, verdictOf, paceQuotes, quoteIntervalMs, _private: { depositParts, allowedFee, same, wei, defaultSleep } };

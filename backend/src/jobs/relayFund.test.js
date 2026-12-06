@@ -357,14 +357,14 @@ test('with an API key, quotes go to /quote/v3 with the key, and its response sha
   assert.deepEqual([s.job.data.relayResults.w1.requestId, s.job.data.relayResults.w1.depositAddress], [R.w1, DEP.w1]);
 });
 
-test('quotes are spaced by the quote gap, and a wallet already paid costs no wait', async () => {
+test('quotes are spaced evenly, a minute shared among RELAY_WALLETS_PER_MIN wallets, and a wallet already paid costs no wait', async () => {
   const two = setup({
     targets: [t('w1', '0.05'), t('w2', '0.05')],
     quotes: { [W1]: [ok('w1', '0.05')], [W2]: [ok('w2', '0.05')] },
     statuses: { [R.w1]: [success('w1')], [R.w2]: [success('w2')] },
   });
   await two.run();
-  assert.deepEqual(two.sleeps, [4000]);
+  assert.deepEqual(two.sleeps, [15000]); // 4 a minute: one every 15 s, counted from the quote before
 
   const resumed = setup({
     targets: [t('w1', '0.05'), t('w2', '0.05')],
@@ -386,15 +386,14 @@ const many = (n) => ({
 });
 const six = () => many(6);
 
-test('at most RELAY_WALLETS_PER_MIN wallets are quoted in any minute: the fifth waits until a minute after the first', async () => {
+test('at most RELAY_WALLETS_PER_MIN wallets are quoted in any minute, never in a clump: one every 15 s', async () => {
   const s = setup(six());
   await s.run();
-  // 4 s apart while under the cap; the fifth waits for the first to leave the minute; the sixth for the second.
-  assert.deepEqual(s.calls.quotes.map((q) => q.at), [0, 4000, 8000, 12000, 60000, 64000]);
+  assert.deepEqual(s.calls.quotes.map((q) => q.at), [0, 15000, 30000, 45000, 60000, 75000]);
   assert.equal(s.sends.length, 6);
 });
 
-test('the cap counts the quotes a resumed job made before, so Resume cannot burst past it', async () => {
+test('the spacing counts from the last quote a resumed job made before, so Resume cannot burst past it', async () => {
   const done = (w, quotedAt) => record(w, { hash: '0xold', status: 'success', quotedAt });
   const job = six();
   const s = setup({
@@ -404,21 +403,20 @@ test('the cap counts the quotes a resumed job made before, so Resume cannot burs
     relayResults: { w1: done('w1', 0), w2: done('w2', 4000), w3: done('w3', 8000), w4: done('w4', 12000) },
   });
   await s.run();
-  assert.deepEqual(s.calls.quotes.map((q) => [q.body.recipient, q.at]), [[keys.w5.address, 60000], [keys.w6.address, 64000]]);
-  assert.deepEqual([s.job.data.relayResults.w5.quotedAt, s.job.data.relayResults.w6.quotedAt], [60000, 64000]);
+  assert.deepEqual(s.calls.quotes.map((q) => [q.body.recipient, q.at]), [[keys.w5.address, 27000], [keys.w6.address, 42000]]); // the last was at 12 s: 15 s after it, then 15 s more
+  assert.deepEqual([s.job.data.relayResults.w5.quotedAt, s.job.data.relayResults.w6.quotedAt], [27000, 42000]);
 });
 
-test('a stop pressed while the job waits for the minute quotes nothing more', async () => {
-  const s = setup({ ...six(), stopWhen: ({ sleeps }) => sleeps.some((ms) => ms > 4000) });
+test('a stop pressed while the job waits for its turn quotes nothing more', async () => {
+  const s = setup({ ...six(), stopWhen: ({ sleeps }) => sleeps.length >= 2 });
   await s.run();
-  assert.equal(s.calls.quotes.length, 4);
-  assert.equal(s.sends.length, 4);
+  assert.equal(s.calls.quotes.length, 2);
+  assert.equal(s.sends.length, 2);
 });
 
 test('10 and 24 wallets: each is quoted once, in order, paid once through its own deposit address, and never more than 4 quotes fall in a minute', async () => {
-  // Groups of 4, a minute apart, 4 s between the wallets of a group: the last quote of 10 wallets is
-  // at 2 min 4 s, of 24 at 5 min 12 s.
-  for (const [n, lastAt] of [[10, 124000], [24, 312000]]) {
+  // One every 15 s: the last quote of 10 wallets is at 2 min 15 s, of 24 at 5 min 45 s.
+  for (const [n, lastAt] of [[10, 135000], [24, 345000]]) {
     const s = setup(many(n));
     await s.run();
     const at = s.calls.quotes.map((q) => q.at);
@@ -457,7 +455,7 @@ test('top up: each destination is quoted and paid only what it is missing; one a
   await s.run();
   assert.deepEqual(s.calls.quotes.map((q) => [q.body.recipient, q.body.amount]), [[W1, E('0.03').toString()], [W3, E('0.05').toString()]]);
   assert.deepEqual(s.sends.map((x) => [x.tx.to, x.tx.value]), [[DEP.w1, E('0.03') + FEE], [DEP.w3, E('0.05') + FEE]]);
-  assert.deepEqual(s.sleeps, [4000]); // one gap, between w1 and w3; the skipped w2 waited for nothing
+  assert.deepEqual(s.sleeps, [15000]); // one gap, between w1 and w3; the skipped w2 waited for nothing
   const r = s.job.data.relayResults;
   assert.deepEqual([r.w1.amountWei, r.w1.status], [E('0.03').toString(), 'success']);
   assert.deepEqual([r.w2.status, r.w2.heldWei, r.w2.amountWei], ['skipped', E('0.1').toString(), '0']);

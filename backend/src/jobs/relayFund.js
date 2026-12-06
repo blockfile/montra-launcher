@@ -92,11 +92,10 @@ async function runRelayFund(ctx, handle, { keystore, scope }) {
     throw new Error(`Relay has not finished paying ${target.address} yet (status: ${last ? last.status : 'unreadable'}, request ${rec.requestId}). Resume to check again; nothing is paid twice.`);
   }
 
-  // Quotes are paced by the Relay client: a gap between them and a cap per minute.
-  const pace = () => paceQuotes(ctx, handle, { first: !quoted });
+  // Quotes are paced by the Relay client: evenly, one every quoteIntervalMs.
+  const pace = () => paceQuotes(ctx, handle);
 
   const unpaid = []; // wallets Relay refunded or failed, found on resume
-  let quoted = false;
 
   for (const target of data.targets) {
     if (handle.shouldStop()) return;
@@ -146,7 +145,6 @@ async function runRelayFund(ctx, handle, { keystore, scope }) {
     if (handle.shouldStop()) return;
     const relayQuote = await quote(target, sendWei);
     if (!relayQuote) return; // stopped during a backoff
-    quoted = true;
     const deposit = depositOf(relayQuote, { source: source.address, recipient: target.address, amountWei: sendWei, chainId: cfg.chainId, ...limits });
     setRecord(target.walletId, {
       walletId: target.walletId,
