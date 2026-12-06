@@ -22,125 +22,16 @@
 // another job's Resume to a wallet Relay may still be paying is refused by the route
 // (assertNoUnfinishedRelay, below).
 
-const { getAddress } = require('ethers');
 const { runStep } = require('./steps');
-const { GAS } = require('../montra/trade');
 const { formatUnits } = require('../../../shared/units');
+const { requestQuote, depositOf, readStatus, verdictOf, paceQuotes } = require('../relay/client');
 
-const NATIVE = '0x0000000000000000000000000000000000000000';
-const MINUTE = 60_000;
 const defaultSleep = (ms) => (ms > 0 ? new Promise((resolve) => setTimeout(resolve, ms)) : Promise.resolve());
 const wei = (value) => BigInt(value || 0);
-const same = (a, b) => {
-  try { return getAddress(a) === getAddress(b); } catch { return false; }
-};
 
 // A step runStep settles on its own: skipped (mined, dropped) or resent with its own bytes.
 function settled(step) {
   return Boolean(step && (step.status === 'mined' || step.status === 'dropped' || ((step.status === 'signed' || step.status === 'sent') && step.raw)));
-}
-
-const baseUrl = (config) => String(config.relayApiUrl || 'https://api.relay.link').replace(/\/+$/, '');
-
-function headers(config) {
-  const out = { accept: 'application/json', 'content-type': 'application/json' };
-  if (config.relayApiKey) out['x-api-key'] = config.relayApiKey;
-  return out;
-}
-
-// POST /quote/v2 is deprecated and retires on 2027-02-23; /quote/v3 needs an API key. With
-// RELAY_API_KEY set, quotes go to v3. depositOf reads both response shapes.
-async function requestQuote(ctx, { from, recipient, amountWei }) {
-  const version = ctx.config.relayApiKey ? 'v3' : 'v2';
-  let res;
-  try {
-    res = await ctx.fetchImpl(`${baseUrl(ctx.config)}/quote/${version}`, {
-      method: 'POST',
-      headers: headers(ctx.config),
-      body: JSON.stringify({
-        user: getAddress(from),
-        recipient: getAddress(recipient),
-        originChainId: Number(ctx.config.chainId),
-        destinationChainId: Number(ctx.config.chainId),
-        originCurrency: NATIVE,
-        destinationCurrency: NATIVE,
-        amount: amountWei.toString(),
-        tradeType: 'EXACT_OUTPUT',
-        useDepositAddress: true,
-        strict: true,
-        refundTo: getAddress(from),
-      }),
-    });
-  } catch (err) {
-    // Relay unreachable: nothing was quoted, so asking again is safe.
-    throw Object.assign(new Error(`Relay quote failed: ${err.message}`), { retryable: true });
-  }
-  const body = await res.json().catch(() => ({}));
-  if (!res.ok) {
-    const why = body.message || body.error || 'no reason given';
-    throw Object.assign(new Error(`Relay quote failed (${res.status}): ${why}`), { retryable: res.status === 429 || res.status >= 500 });
-  }
-  return body;
-}
-
-// The deposit a quote asks for, checked against what the job means to pay. Throws before anything
-// is signed if Relay asks for anything else.
-function depositOf(quote, { source, recipient, amountWei, chainId, maxFeeBps, maxFeeWei }) {
-  const step = (quote.steps || []).find((s) => s && s.id === 'deposit');
-  if (!step) throw new Error('Relay quote did not include a deposit step');
-  // v2: the transaction is the step's item; v3: it is on the step itself.
-  const item = Array.isArray(step.items) ? step.items.find((i) => i && i.data) : null;
-  const data = (item && item.data) || step.data;
-  if (!data) throw new Error('Relay quote did not include a deposit transaction');
-  const requestId = step.requestId || quote.requestId;
-  if (!requestId) throw new Error('Relay quote did not include a request id');
-  const depositAddress = typeof step.depositAddress === 'string' ? step.depositAddress : step.depositAddress && step.depositAddress.address;
-  if (!depositAddress) throw new Error('Relay quote did not include a deposit address');
-
-  if (Number(data.chainId) !== Number(chainId)) throw new Error(`Relay returned a deposit on chain ${data.chainId}, not ${chainId}`);
-  if (!same(data.from, source)) throw new Error(`Relay returned a deposit from another sender (${data.from}) than the source`);
-  if (!same(data.to, depositAddress)) throw new Error(`Relay returned a deposit to ${data.to}, not to its deposit address ${depositAddress}`);
-  if (data.data && data.data !== '0x') throw new Error('Relay asked for a deposit with calldata; only a plain transfer is sent');
-  const details = quote.details || {};
-  if (!same(details.recipient, recipient)) throw new Error(`Relay quoted for recipient ${details.recipient}, not ${recipient}`);
-  const out = wei(details.currencyOut && details.currencyOut.amount);
-  if (out !== amountWei) throw new Error(`Relay quoted an amount of ${out} wei to arrive, not ${amountWei}`);
-
-  const value = wei(data.value);
-  if (value <= 0n) throw new Error('Relay quote did not include a positive deposit');
-  const byBps = (amountWei * BigInt(maxFeeBps)) / 10000n;
-  const allowed = byBps > maxFeeWei ? byBps : maxFeeWei;
-  if (value - amountWei > allowed) {
-    throw new Error(`Relay asked for a deposit of ${value} wei for ${amountWei} to arrive: a fee of ${value - amountWei} wei, above the ${allowed} allowed (RELAY_MAX_FEE_BPS, RELAY_MAX_FEE_HYPE)`);
-  }
-  const gas = wei(data.gas || data.gasLimit);
-  return {
-    tx: { to: getAddress(depositAddress), data: '0x', value, gasLimit: gas >= GAS.hypeTransfer ? gas : GAS.hypeTransfer },
-    requestId,
-    depositAddress: getAddress(depositAddress),
-  };
-}
-
-// Relay's word on a request, or null when it cannot be read right now (never a verdict).
-async function readStatus(ctx, requestId) {
-  try {
-    const res = await ctx.fetchImpl(`${baseUrl(ctx.config)}/intents/status/v3?requestId=${encodeURIComponent(requestId)}`, { headers: headers(ctx.config) });
-    if (!res.ok) return null;
-    return await res.json();
-  } catch {
-    return null;
-  }
-}
-
-const unset = (reason) => reason === undefined || reason === null || reason === '' || reason === 'N/A';
-
-function verdictOf(s) {
-  if (!s) return 'pending';
-  // A success is settled only once txHashes holds the fill on the destination chain.
-  if (s.status === 'success') return Array.isArray(s.txHashes) && s.txHashes.length ? 'success' : 'pending';
-  if (s.status === 'refund') return 'refund';
-  if (s.status === 'failure' && !unset(s.refundFailReason)) return 'failure';
-  return 'pending'; // waiting, depositing, pending, submitted, and a failure Relay may still retry or refund
 }
 
 async function runRelayFund(ctx, handle, { keystore, scope }) {
@@ -201,20 +92,8 @@ async function runRelayFund(ctx, handle, { keystore, scope }) {
     throw new Error(`Relay has not finished paying ${target.address} yet (status: ${last ? last.status : 'unreadable'}, request ${rec.requestId}). Resume to check again; nothing is paid twice.`);
   }
 
-  // Relay rate-limits its quote API, and each wallet costs one quote. Wallets are quoted gapMs apart
-  // and at most perMin in any minute. The quote times are on the job's records, so a resumed job
-  // counts the quotes it made before.
-  async function pace() {
-    if (quoted) await wait(gapMs);
-    const now = clock();
-    const recent = Object.values(handle.get().data.relayResults || {})
-      .map((r) => r.quotedAt)
-      .filter((at) => typeof at === 'number' && at > now - MINUTE)
-      .sort((a, b) => a - b);
-    if (recent.length < perMin) return;
-    const until = recent[recent.length - perMin] + MINUTE;
-    if (until > now) await wait(until - now);
-  }
+  // Quotes are paced by the Relay client: a gap between them and a cap per minute.
+  const pace = () => paceQuotes(ctx, handle, { first: !quoted });
 
   const unpaid = []; // wallets Relay refunded or failed, found on resume
   let quoted = false;
