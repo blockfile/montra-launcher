@@ -68,6 +68,8 @@ function loadConfig(env = process.env) {
     // A Relay deposit may exceed the amount that should arrive by at most the larger of these.
     relayMaxFeeBps: positiveInt(env, 'RELAY_MAX_FEE_BPS', 100, { max: 10000 }),
     relayMaxFeeWei: hypeAmount(env, 'RELAY_MAX_FEE_HYPE', '0.002'),
+    // A sweep through Relay leaves a wallet alone when it has less than this to send.
+    relaySweepMinWei: hypeAmount(env, 'RELAY_SWEEP_MIN_HYPE', '0.002'),
     relayStatusPollMs: positiveInt(env, 'RELAY_STATUS_POLL_MS', 3000),
     relayStatusTimeoutMs: positiveInt(env, 'RELAY_STATUS_TIMEOUT_MS', 120000),
   });

@@ -109,6 +109,34 @@ function depositOf(quote, { source, recipient, amountWei, chainId, maxFeeBps, ma
   };
 }
 
+// The deposit a sweep quote (EXACT_INPUT) asks of a wallet, checked before it is signed. The wallet
+// pays exactly `amountWei`, and what arrives at `recipient` is that less Relay's fee. A fee above the
+// limit is not an error: the wallet is dust, left where it is ({ dust: true }). Anything else that
+// differs from what was asked throws. Relay's own gas limit is not used: the amount was computed for
+// a plain transfer's gas, and the deposit is signed with that.
+function sweepDepositOf(quote, { wallet, recipient, amountWei, chainId, maxFeeBps, maxFeeWei }) {
+  const { data, requestId, depositAddress, details } = depositParts(quote);
+
+  if (Number(data.chainId) !== Number(chainId)) throw new Error(`Relay returned a deposit on chain ${data.chainId}, not ${chainId}`);
+  if (!same(data.from, wallet)) throw new Error(`Relay returned a deposit from another sender (${data.from}) than the wallet ${wallet}`);
+  if (!same(data.to, depositAddress)) throw new Error(`Relay returned a deposit to ${data.to}, not to its deposit address ${depositAddress}`);
+  if (data.data && data.data !== '0x') throw new Error('Relay asked for a deposit with calldata; only a plain transfer is sent');
+  if (!same(details.recipient, recipient)) throw new Error(`Relay quoted for recipient ${details.recipient}, not ${recipient}`);
+  const value = wei(data.value);
+  if (value !== amountWei) throw new Error(`Relay asked for a deposit of ${value} wei, not the ${amountWei} the wallet has to send`);
+  const out = wei(details.currencyOut && details.currencyOut.amount);
+  if (out <= 0n) throw new Error('Relay quoted nothing to arrive');
+  if (out > amountWei) throw new Error(`Relay quoted ${out} wei to arrive for a deposit of ${amountWei}`);
+  const allowed = allowedFee(amountWei, maxFeeBps, maxFeeWei);
+  if (amountWei - out > allowed) return { dust: true, feeWei: amountWei - out, allowedWei: allowed };
+  return {
+    tx: { to: getAddress(depositAddress), data: '0x', value: amountWei, gasLimit: GAS.hypeTransfer },
+    requestId,
+    depositAddress: getAddress(depositAddress),
+    outWei: out,
+  };
+}
+
 // Relay's word on a request, or null when it cannot be read right now (never a verdict).
 async function readStatus(ctx, requestId) {
   try {
@@ -151,4 +179,4 @@ async function paceQuotes(ctx, handle, { first }) {
   if (until > now) await wait(until - now);
 }
 
-module.exports = { NATIVE, requestQuote, depositOf, readStatus, verdictOf, paceQuotes, _private: { depositParts, allowedFee, same, wei, defaultSleep } };
+module.exports = { NATIVE, requestQuote, depositOf, sweepDepositOf, readStatus, verdictOf, paceQuotes, _private: { depositParts, allowedFee, same, wei, defaultSleep } };
